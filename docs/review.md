@@ -55,9 +55,10 @@ On the page, a tap on a line number opens a comment there, and a tap on another 
 the same file stretches it over the lines between, as a drag across line numbers does.
 A comment may span removed lines or lines of a commit's change, which the prompt names
 as git names a file as of a commit, as in `0123456789ab:src/a.rs:3-4`, so Claude does
-not read them as lines of the file as it is. `Suggest change` fills an editor with the lines to rewrite,
-and only lines of the file as it is can be rewritten. The prompt marks the place of a
-suggestion `(suggestion)`, so Claude judges it before applying it. The top of the page lists the
+not read them as lines of the file as it is. `Suggest change` fills an editor with the
+lines to rewrite, which are the lines of the file as it is that the comment spans,
+without the removed lines between them. The prompt marks the place of a suggestion
+`(suggestion)`, so Claude judges it before applying it. The top of the page lists the
 comments saved, each scrolling the page to its lines on a tap. `Send review` types every
 comment into the session as one prompt, the way a reply from the chat is typed, so a
 guest's review goes behind the reminder and a session waiting on a dialog refuses it.

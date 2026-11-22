@@ -91,7 +91,10 @@ interface Quote {
   new: Range | null;
   old: Range | null;
   lines: string[];
-  /** The lines a suggestion rewrites, `null` when the span holds removed ones. */
+  /**
+   * The lines a suggestion rewrites, those of the file as it is, passing over the removed
+   * lines between them, or `null` when the span holds none of the file as it is.
+   */
   original: string | null;
 }
 
@@ -139,15 +142,18 @@ function quoted({ diff, step }: Shown, { start, end }: Span): Quote {
       ? null
       : { from: Math.min(...lines), to: Math.max(...lines) };
   };
-  const old = reach('deletions');
+  const added = reach('additions');
   return {
-    new: reach('additions'),
-    old,
+    new: added,
+    old: reach('deletions'),
     lines: shown.map((row) => row.mark + row.text),
     original:
-      old === null && step === null
-        ? shown.map((row) => row.text).join('\n')
-        : null,
+      added === null || step !== null
+        ? null
+        : shown
+            .filter((row) => row.mark !== '-')
+            .map((row) => row.text)
+            .join('\n'),
   };
 }
 

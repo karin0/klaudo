@@ -804,8 +804,9 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// The prompt a review is typed into the session as: its message, or `Review:` without
 /// one, then a block per note, each opening with where it points, then the lines it
 /// suggests in a diff, or else the lines it comments on, quoted when they are all in the
-/// file as it is, then what the reviewer wrote. A suggestion's place is marked
-/// `(suggestion)`, so Claude judges it before applying it.
+/// file as it is, then what the reviewer wrote. A suggestion rewrites the lines it spans
+/// of the file as it is, passing over the removed lines between them, and its place is
+/// marked `(suggestion)`, so Claude judges it before applying it.
 /// `shown` writes a path of the file as it is as the session would. Lines of a commit,
 /// as removed lines are, are written as git names a file as of a commit, so Claude does
 /// not read them as lines of the file as it is.
@@ -848,11 +849,15 @@ fn prompt(review: &Review, shown: impl Fn(&str) -> String) -> Result<String, Str
             None => place,
         }];
         match suggestion {
-            Some(_) if old.is_some() || new.as_ref().is_some_and(|new| new.commit.is_some()) => {
+            Some(_) if new.as_ref().is_none_or(|new| new.commit.is_some()) => {
                 return Err("a suggestion rewrites lines of the file as it is".to_owned());
             }
             Some(suggestion) => {
-                let original = rows.iter().map(|(_, text)| *text).collect::<Vec<_>>();
+                let original = rows
+                    .iter()
+                    .filter(|(line, _)| !line.starts_with('-'))
+                    .map(|(_, text)| *text)
+                    .collect::<Vec<_>>();
                 let fence = fence(&[&original.join("\n"), suggestion]);
                 block.push(format!("{fence}diff"));
                 block.extend(original.iter().map(|line| format!("-{line}")));
@@ -1260,6 +1265,34 @@ mod tests {
              0123456789ab:src/a.rs:2\n\
              > v\n\
              then?"
+        );
+    }
+
+    #[test]
+    fn a_suggestion_passes_over_the_removed_lines_it_spans() {
+        let replaced = Note {
+            new: Some(lines("a.rs", 4, 5)),
+            old: Some(committed("a.rs", 4, 5)),
+            lines: vec![
+                " x".to_owned(),
+                "-y".to_owned(),
+                "-z".to_owned(),
+                "+w".to_owned(),
+            ],
+            text: String::new(),
+            suggestion: Some("x\nv".to_owned()),
+        };
+        assert_eq!(
+            prompt(&review(vec![replaced]), str::to_owned).expect("a prompt"),
+            "Review:\n\
+             \n\
+             a.rs:4-5 (was 0123456789ab:a.rs:4-5) (suggestion)\n\
+             ```diff\n\
+             -x\n\
+             -w\n\
+             +x\n\
+             +v\n\
+             ```"
         );
     }
 
