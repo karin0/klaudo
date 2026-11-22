@@ -1033,7 +1033,11 @@ fn untranscribed(name: &str, written: bool, flagged: bool) {
     send(
         json!({"hook_event_name": "MessageDisplay", "message_id": "m2", "index": 0, "delta": "fine"}),
     );
-    let mut made = drained(&calls);
+    let mut made = if flagged {
+        collect(&calls, |call| call.markdown.contains("**Bash**"))
+    } else {
+        drained(&calls)
+    };
     assert_eq!(
         made.iter().any(|call| call.markdown.contains("**Bash**")),
         flagged,
