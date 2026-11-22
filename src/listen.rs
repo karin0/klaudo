@@ -40,6 +40,7 @@ use chat::{ATTACH, COMMANDS, ISSUES, tilde};
 use program::Program;
 use render::{code, took};
 use transcript::Transcript;
+pub use transcript::transcribed;
 use turn::{Ask, Closing, POLL, Thread, Turn};
 use usage::{Limits, Status, Window};
 
@@ -89,6 +90,9 @@ pub fn socket_path() -> Option<PathBuf> {
 struct Handoff {
     #[serde(flatten)]
     process: Process,
+    /// Whether the session writes the transcript its hooks name, read while the session
+    /// waits on its hook, since it may be gone once the daemon handles the event.
+    transcribed: bool,
     #[serde(default)]
     tmux: Option<String>,
     #[serde(default)]
@@ -655,6 +659,7 @@ impl Machine {
             Arrival::Hook(handoff) => {
                 self.hook(
                     handoff.process,
+                    handoff.transcribed,
                     handoff.tmux.zip(handoff.pane),
                     &handoff.event,
                 );
@@ -693,7 +698,13 @@ impl Machine {
         }
     }
 
-    fn hook(&mut self, process: Process, tmux: Option<(String, String)>, event: &Event) {
+    fn hook(
+        &mut self,
+        process: Process,
+        transcribed: bool,
+        tmux: Option<(String, String)>,
+        event: &Event,
+    ) {
         let id = event.session_id.clone();
         // An ending changes nothing the session is remembered by, and a session the
         // daemon never heard from before its end has nothing to remember.
@@ -771,7 +782,7 @@ impl Machine {
                 .transcript
                 .as_ref()
                 .is_none_or(|transcript| transcript.path != Path::new(path))
-            && transcript::kept(process.pid)
+            && transcribed
         {
             session.transcript = Some(Transcript::new(PathBuf::from(path)));
         }

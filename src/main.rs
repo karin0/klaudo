@@ -190,6 +190,7 @@ fn forward(raw: &[u8]) -> bool {
     let context = serde_json::json!({
         "pid": session.pid,
         "started": session.started,
+        "transcribed": listen::transcribed(session.pid),
         "tmux": std::env::var("TMUX").ok(),
         "pane": std::env::var("TMUX_PANE").ok(),
     })
