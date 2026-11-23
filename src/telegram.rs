@@ -63,9 +63,10 @@ pub enum Sound {
     Silent,
 }
 
-/// A chat, and the topic in it when the chat is split into topics. A message sent to a
-/// chat without its topic lands outside every topic, and one replying across topics
-/// loses the reply, so everything Klaŭdo sends names both.
+/// A chat, and the topic in it when the chat is split into topics. Klaŭdo sends every
+/// message to both, since a message sent to no topic lands outside every topic when it
+/// replies to none, and a reply sent to a topic other than its message's loses the
+/// reply.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub chat: i64,
