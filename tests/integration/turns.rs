@@ -1183,8 +1183,6 @@ fn showing(markdown: &str, text: &str) {
     println!("frame:\n{markdown}");
 }
 
-/// The directory the sessions of a test run in, listed in `CHAT_PROJECTS`, so their
-/// turns go to the group and their heads read `project`.
 /// Appends the blocks of an assistant message to the transcript at `path`, each as an
 /// entry of its own, as Claude Code records them.
 fn record(path: &Path, blocks: &[serde_json::Value]) {

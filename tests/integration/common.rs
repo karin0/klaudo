@@ -256,6 +256,8 @@ case "$1" in new-*) echo "%$(grep -c '^new-' "$log") $dir/tmux.sock" ;; esac
     (temporary, calls, chat)
 }
 
+/// The directory the sessions of a test run in, listed in `CHAT_PROJECTS`, so their
+/// turns go to the group and their heads read `project`.
 pub fn project(root: &Path) -> PathBuf {
     root.join("project")
 }
