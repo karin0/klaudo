@@ -1,0 +1,335 @@
+use std::io::Write;
+use std::path::Path;
+use std::process::{Child, Stdio};
+
+use serde_json::json;
+
+use crate::common::{
+    GRACE, GROUP, GUEST, OWNER, collect, daemon, delivered, from_session, guested, person, prepare,
+    project, replying_to, terminal, wait_for, within,
+};
+
+/// `/stop` sends the session a message reaches Escape while it runs a turn, and the turn
+/// ends once its transcript shows it interrupted, keeping what it said. Until then a
+/// second `/stop` sends nothing, and one the transcript never answers is reported.
+#[test]
+fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
+    let (temporary, calls, chat) = prepare("stop");
+    let root = temporary.path();
+    let daemon = daemon(root);
+    let interruption = json!({
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]},
+    });
+    // An interruption of an earlier turn is in the transcript already.
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, format!("{interruption}\n")).expect("the transcript");
+    let mut session = talking(root, &transcript, &[]);
+
+    let made = collect(&calls, |call| call.markdown.contains('✻'));
+    let live = made.last().expect("the message showing the turn").clone();
+    assert_eq!(live.body["reply_markup"], json!(null));
+    let stop = || chat.says(live.chat.expect("the chat"), OWNER, "/stop");
+    let log = root.join("tmux.log");
+    let escapes = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("send-keys -t %1 Escape")
+            .count()
+    };
+    stop();
+    stop();
+    let made = collect(&calls, |call| {
+        call.markdown == "the turn did not stop within 5s of Escape"
+    });
+    assert_eq!(
+        escapes(),
+        1,
+        "a press while the first was unanswered sent Escape"
+    );
+    assert_eq!(
+        made.last().expect("the report").reply,
+        replying_to(live.reply["message_id"].as_i64().expect("the prompt"))
+    );
+
+    stop();
+    wait_for(|| escapes() == 2, "the second press sent no Escape");
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .expect("the transcript");
+    writeln!(file, "{interruption}").expect("the interruption");
+    let made = collect(&calls, |call| call.markdown.ends_with("\n\nInterrupted"));
+    let [sealed, answer] = &made[..] else {
+        panic!(
+            "the turn ended with {:?}",
+            made.iter().map(|call| &call.label).collect::<Vec<_>>()
+        );
+    };
+    // What the turn said stays in the message that showed it.
+    assert_eq!(sealed.label, "editMessageText");
+    assert_eq!(sealed.target, Some(live.id));
+    assert!(
+        sealed.markdown.ends_with("\n\ncounting"),
+        "{:?}",
+        sealed.markdown
+    );
+    assert_eq!(sealed.body["reply_markup"], json!(null));
+    assert_eq!(answer.label, "sendRichMessage silent");
+    assert!(
+        answer
+            .markdown
+            .starts_with("**project** `01234567/aaaaaaaa`"),
+        "{:?}",
+        answer.markdown
+    );
+    assert!(
+        answer.markdown.contains("#interrupted"),
+        "{:?}",
+        answer.markdown
+    );
+    assert_eq!(answer.reply, live.reply);
+
+    stop();
+    collect(&calls, |call| {
+        call.markdown == "no turn is running in that conversation"
+    });
+    assert_eq!(escapes(), 2);
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
+/// The Enter after a reply would answer a dialog with its default choice, which approves
+/// a tool call, so a session waiting on one is typed nothing until it reports again. The
+/// chat is shown the end of the terminal's screen in place of Claude Code's own words,
+/// with a button that attaches to it. A notification that only reports leaves the
+/// session open to replies.
+#[test]
+fn a_session_waiting_on_a_dialog_is_typed_nothing() {
+    let (temporary, calls, chat) = prepare("dialog");
+    let root = temporary.path();
+    let mut env = std::fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("config/klaudo/env"))
+        .expect("credentials");
+    writeln!(env, "ATTACH_COMMAND=/bin/true").expect("the program");
+    let scrolled = (0..20)
+        .map(|line| format!("earlier {line}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    std::fs::write(
+        root.join("screen"),
+        format!("{scrolled}────────\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"),
+    )
+    .expect("the screen");
+    let daemon = daemon(root);
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").expect("the transcript");
+    let mut session = talking(
+        root,
+        &transcript,
+        &[
+            json!({"hook_event_name": "Notification", "notification_type": "quota_auto_resume_fired",
+                "message": "resuming"}),
+            json!({"hook_event_name": "Notification", "notification_type": "permission_prompt",
+                "message": "Claude needs your permission to use Bash"}),
+            json!({"hook_event_name": "PreToolUse", "tool_use_id": "t1", "tool_name": "Bash",
+                "tool_input": {"command": "true"}}),
+        ],
+    );
+    let made = collect(&calls, |call| call.markdown.contains('✻'));
+    let place = made.last().expect("the message showing the turn").chat;
+    let reply = |text: &str| chat.says(place.expect("the chat"), OWNER, text);
+    let go = |index: usize| std::fs::write(root.join(format!("go-{index}")), "").expect("a gate");
+    let log = root.join("tmux.log");
+    let entered = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("Enter")
+            .count()
+    };
+
+    go(0);
+    collect(&calls, |call| call.markdown.contains("resuming"));
+    reply("carry on");
+    wait_for(
+        || entered() == 1,
+        "a reply after a quota notice was not typed",
+    );
+
+    go(1);
+    let made = collect(&calls, |call| call.markdown.contains("waiting on a dialog"));
+    let notice = made.last().expect("the notification");
+    let shown = (7..20)
+        .map(|line| format!("earlier {line}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    assert!(
+        notice.markdown.ends_with(&format!(
+            "waiting on a dialog in the terminal\n\n```\n{shown} Do you want to proceed?\n \
+             ❯ 1. Yes\n   2. No\n```"
+        )),
+        "{}",
+        notice.markdown
+    );
+    assert_eq!(notice.label, "sendRichMessage ring");
+    assert_eq!(
+        notice.body["reply_markup"],
+        json!({"inline_keyboard": [[{"text": "Attach", "callback_data": "attach %1"}]]})
+    );
+    reply("hi");
+    collect(&calls, |call| call.markdown.contains("waits on a dialog"));
+    assert_eq!(entered(), 1, "a reply was typed into the dialog");
+
+    go(2);
+    std::thread::sleep(GRACE);
+    reply("and then");
+    wait_for(
+        || entered() == 2,
+        "a reply after the dialog was answered was not typed",
+    );
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
+/// Files sent in the chat are saved and typed as a line each under the caption, an
+/// album's files as one prompt, and a guest's prompt allows reading the files it sent.
+#[test]
+fn files_sent_in_the_chat_are_typed_as_their_paths() {
+    let (temporary, _calls, chat) = prepare("files");
+    let root = temporary.path();
+    let (session, pid) = terminal(root);
+    let daemon = guested(root, pid);
+    let typed_file = root.join("typed");
+    let typed = || std::fs::read_to_string(&typed_file).unwrap_or_default();
+    let server = root.join("server");
+    std::fs::create_dir(&server).expect("the server's directory");
+    let file = |name: &str, content: &str| {
+        let path = server.join(name);
+        std::fs::write(&path, content).expect("a file on the server");
+        path.display().to_string()
+    };
+    let sent = |parts: &[serde_json::Value]| {
+        for part in parts {
+            let mut message = json!({
+                "chat": {"id": GROUP},
+                "reply_to_message": delivered(from_session("01234567"), GROUP),
+            });
+            message
+                .as_object_mut()
+                .expect("a message")
+                .extend(part.as_object().expect("a part").clone());
+            chat.push(message);
+        }
+    };
+    let kept = root.join("state/klaudo/files");
+
+    let small = file("small", "a thumbnail");
+    let large = file("large", "the photo");
+    let notes = file("notes", "the notes");
+    sent(&[
+        json!({"from": person(OWNER), "media_group_id": "1", "caption": "what are these",
+            "photo": [{"file_id": small, "file_unique_id": "s"},
+                      {"file_id": large, "file_unique_id": "p"}]}),
+        json!({"from": person(OWNER), "media_group_id": "1",
+            "document": {"file_id": notes, "file_unique_id": "n", "file_name": "a`b@c<d.txt"}}),
+    ]);
+    let photo = kept.join("p/photo.jpg");
+    let document = kept.join("n/a_b_c_d.txt");
+    let prompt = format!(
+        "what are these\n`{}`\n`{}`",
+        photo.display(),
+        document.display()
+    );
+    wait_for(|| !typed().is_empty(), "the album was never typed");
+    assert_eq!(typed(), prompt);
+    assert_eq!(
+        std::fs::read_to_string(&photo).expect("the photo"),
+        "the photo"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&document).expect("the notes"),
+        "the notes"
+    );
+
+    let shot = file("shot", "a screenshot");
+    sent(&[json!({"from": person(GUEST),
+        "photo": [{"file_id": shot, "file_unique_id": "g"}]})]);
+    let path = kept.join("g/photo.jpg").display().to_string();
+    wait_for(
+        || typed().len() > prompt.len(),
+        "the guest's photo was never typed",
+    );
+    let reminded = &typed()[prompt.len()..];
+    assert!(
+        reminded.contains(&format!(
+            "dependencies and their caches, and reading the files the guest sent: {path}. DO NOT"
+        )),
+        "{reminded}"
+    );
+    assert!(
+        reminded.ends_with(&format!("<guest>\n`{path}`\n</guest>")),
+        "{reminded}"
+    );
+    drop(daemon);
+    let mut session = session;
+    let _ = session.kill();
+    let _ = session.wait();
+}
+
+/// A session in pane `%1`, the shell `script` runs on a terminal of its own, which the
+/// panes of the recording tmux show. Its hooks report from inside the pane that it
+/// submitted a prompt whose transcript is at `transcript` and began answering, and it
+/// stays running for half a minute. It reports each of `later` once a file `go-N` appears
+/// beside the others within half a minute, where `N` is the event's position.
+fn talking(root: &Path, transcript: &Path, later: &[serde_json::Value]) -> Child {
+    let event = |event: serde_json::Value| {
+        let mut event = event;
+        event["session_id"] = json!("0123456789abcdef");
+        event["cwd"] = json!(project(root));
+        event["prompt_id"] = json!("aaaaaaaa-1111");
+        event["transcript_path"] = json!(transcript);
+        event.to_string()
+    };
+    std::fs::write(
+        root.join("submit.json"),
+        event(json!({"hook_event_name": "UserPromptSubmit", "prompt": "count the stars"})),
+    )
+    .expect("an event");
+    std::fs::write(
+        root.join("delta.json"),
+        event(json!({"hook_event_name": "MessageDisplay", "message_id": "m1", "index": 0, "delta": "counting"})),
+    )
+    .expect("an event");
+    let gated = later
+        .iter()
+        .enumerate()
+        .map(|(index, later)| {
+            std::fs::write(
+                root.join(format!("later-{index}.json")),
+                event(later.clone()),
+            )
+            .expect("an event");
+            format!(
+                "timeout 30 sh -c 'until [ -e go-{index} ]; do sleep 0.1; done' && \"$KLAUDO\" < later-{index}.json; "
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    let run = format!(
+        "tty > tty; \"$KLAUDO\" < submit.json; \"$KLAUDO\" < delta.json; {gated}exec sleep 30"
+    );
+    within(root, "script")
+        .args(["-qc", &run, "/dev/null"])
+        .env("KLAUDO", env!("CARGO_BIN_EXE_klaudo"))
+        .env("SHELL", "/bin/sh")
+        .env("TMUX", format!("{},1,0", root.join("tmux.sock").display()))
+        .env("TMUX_PANE", "%1")
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("a session on a terminal")
+}

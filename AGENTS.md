@@ -16,8 +16,10 @@ The documents under `docs/` record the behavior and design of the code each one 
   `src/listen/review.rs`, `src/listen/diff.rs` and `web/`.
 
 The integration tests of the behavior each document records are in the module of the same
-name under `tests/integration/`, so a new test goes beside the others of its document.
-They run the daemon and the hook against the stand-in Telegram server of
+name under `tests/integration/`. A module with a directory of its name keeps the tests of
+each section of its document in the file named after that section, and holds the tests of
+the document's opening passage itself. A new test goes beside the others of its document
+and section. They run the daemon and the hook against the stand-in Telegram server of
 `tests/integration/common.rs`. The modules form one test binary, since a binary per file
 would compile `common.rs` into each, where the helpers a file leaves unused fail the
 build as dead code.
