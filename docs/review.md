@@ -66,7 +66,12 @@ guest's review goes behind the reminder and a session waiting on a dialog refuse
 `Review:`, and `Send review` stays below the sheet to send it at once. The
 daemon first posts the prompt quoted under the session's head where the session posts
 between turns, and the turn it starts replies to that message, as a turn replies to the
-message that asked for it.
+message that asked for it. In the quote, the place of each comment is a link to its lines
+of the file as it is, since Telegram shows a place in plain text, such as `src/a.rs:3`,
+as a web address. The links open the files of the review as the links of a message do,
+with their changes since the commit that the link to the reviewed page carried, when
+that page showed the session's own working tree. Lines of a commit, which the page opens
+by no link, are in a code span.
 
 ## Access
 

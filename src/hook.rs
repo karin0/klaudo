@@ -475,12 +475,19 @@ fn fold(text: &str, credit: &str, room: usize) -> String {
     folded
 }
 
-/// A block quotation, which every line carries its own marker of because an empty line
-/// without one ends the quote. Telegram joins the lines of a paragraph with a space, so each line
-/// ends in the two spaces of a hard break, which the end of a paragraph ignores.
+/// A block quotation of what someone wrote.
 pub fn quote(text: &str) -> String {
-    text.lines()
-        .map(|line| format!(">{}", prose(line)))
+    quoted(text.lines().map(prose))
+}
+
+/// A block quotation of `lines` of markdown, which every line carries its own marker of
+/// because an empty line without one ends the quote. Telegram joins the lines of a
+/// paragraph with a space, so each line ends in the two spaces of a hard break, which the
+/// end of a paragraph ignores.
+pub fn quoted(lines: impl IntoIterator<Item = String>) -> String {
+    lines
+        .into_iter()
+        .map(|line| format!(">{line}"))
         .collect::<Vec<_>>()
         .join("  \n")
 }

@@ -267,10 +267,15 @@ fn a_review_from_the_mini_app_is_typed_into_its_session() {
     let made = collect(&calls, |call| call.label == "sendRichMessage silent");
     let quoted = made.last().expect("the review in the chat");
     assert_eq!(quoted.chat, Some(GROUP));
+    // The place of the comment opens its lines on the page.
     assert_eq!(
         quoted.markdown,
-        "**project** `01234567`\n\n>Review:  \n>  \n>src/a\\.rs:2  \n\
-         >\\> fn b\\(\\) \\{\\}  \n>rename it"
+        format!(
+            "**project** `01234567`\n\n>Review:  \n>  \n\
+             >[src/a\\.rs:2](https://t.me/klaudo_bot?startapp={})  \n\
+             >\\> fn b\\(\\) \\{{\\}}  \n>rename it",
+            link(SHARED, "src/a.rs")
+        )
     );
 
     for event in [
@@ -391,15 +396,25 @@ fn a_turn_that_changed_its_working_tree_links_to_its_changes() {
         "lines": ["-fn b() {}", "+fn c() {}"], "text": "why c?", "suggestion": null}], "text": ""});
     let (status, refusal) = page(port, "POST", "/api/review", &owner, &review.to_string());
     assert_eq!(status, 204, "{refusal}");
+    let short = &head[..12];
     let prompt = format!(
-        "Review:\n\nsrc/a.rs:2 (was {}:src/a.rs:2)\n```diff\n-fn b() {{}}\n+fn c() {{}}\n```\nwhy c?",
-        &head[..12]
+        "Review:\n\nsrc/a.rs:2 (was {short}:src/a.rs:2)\n```diff\n-fn b() {{}}\n+fn c() {{}}\n```\nwhy c?"
     );
     let typed = root.join("typed");
     wait_for(
         || std::fs::read_to_string(&typed).is_ok_and(|typed| typed == prompt),
         "the review was never typed",
     );
+    // The quote links to the lines of the file as it is, with the changes since the
+    // commit the reviewed page started from, and has the lines of that commit in a code
+    // span.
+    let file = format!("{SHARED}_0_1_{head}_{}", base64url("src/a.rs#L2"));
+    let made = collect(&calls, |call| call.label == "sendRichMessage silent");
+    let quoted = made.last().expect("the review in the chat");
+    let place = format!(
+        ">[src/a\\.rs:2](https://t.me/klaudo_bot?startapp={file}) \\(was `{short}:src/a.rs:2`\\)  \n"
+    );
+    assert!(quoted.markdown.contains(&place), "{}", quoted.markdown);
     let event = |event: serde_json::Value| {
         let mut event = event;
         event["session_id"] = json!(SHARED);
@@ -417,7 +432,6 @@ fn a_turn_that_changed_its_working_tree_links_to_its_changes() {
         format!("[Review changes: 1 file, +1 -1](https://t.me/klaudo_bot?startapp={start})");
     assert!(answer.markdown.contains(&linked), "{}", answer.markdown);
     // A file link of the turn shows the file's changes since the turn started.
-    let file = format!("{SHARED}_0_1_{head}_{}", base64url("src/a.rs#L2"));
     let renamed = format!("[c](https://t.me/klaudo_bot?startapp={file})");
     assert!(answer.markdown.contains(&renamed), "{}", answer.markdown);
 

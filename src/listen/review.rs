@@ -29,10 +29,11 @@ use tokio::sync::oneshot;
 
 use crate::changes::{self, Commit, Place};
 use crate::hook;
-use crate::telegram::{Sound, Telegram};
-use crate::web::{self, Linked, Lists, Opens, Target};
+use crate::telegram::{Sound, Telegram, rich_markdown};
+use crate::web::{self, Linked, Links, Lists, Opens, Target};
 
 use super::chat::{IN_DIALOG, unseen};
+use super::render::code;
 use super::turn::Ask;
 use super::{Arrival, Machine, now_millis};
 
@@ -78,10 +79,12 @@ pub(super) enum Asked {
         path: String,
         answer: oneshot::Sender<Result<Tree, String>>,
     },
-    /// A prompt to type into the session.
+    /// A review to type into the session, whose quote in the chat links to its files
+    /// with their changes since the commit `since` of the session's working tree.
     Review {
         visit: Visit,
-        prompt: String,
+        review: Written,
+        since: Option<String>,
         answer: oneshot::Sender<Result<(), String>>,
     },
 }
@@ -512,11 +515,17 @@ impl Server {
                     .to_string()
             }
         };
-        let prompt = prompt(&review, shown).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+        let review = written(&review, shown).map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+        // The commit a page of changes starts from is one of the working tree it shows.
+        let since = match target.opens {
+            Opens::Files { since, .. } => since,
+            Opens::Changes { since, path } => (path == ".").then_some(since),
+        };
         self.ask(
             |answer| Asked::Review {
                 visit,
-                prompt,
+                review,
+                since,
                 answer,
             },
             "the daemon is busy, and the review may still arrive; check the chat before sending it again",
@@ -801,6 +810,16 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// A review as its session reads it and as the chat shows it.
+#[derive(Debug, PartialEq)]
+pub(super) struct Written {
+    /// What is typed into the session.
+    prompt: String,
+    /// The prompt in a block quotation of markdown, where each note opens with a link to
+    /// its lines.
+    quote: String,
+}
+
 /// The prompt a review is typed into the session as: its message, or `Review:` without
 /// one, then a block per note, each opening with where it points, then the lines it
 /// suggests in a diff, or else the lines it comments on, quoted when they are all in the
@@ -810,12 +829,16 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// `shown` writes a path of the file as it is as the session would. Lines of a commit,
 /// as removed lines are, are written as git names a file as of a commit, so Claude does
 /// not read them as lines of the file as it is.
-fn prompt(review: &Review, shown: impl Fn(&str) -> String) -> Result<String, String> {
+/// The chat quotes the prompt with each place as `Lines::cited` writes it, since Telegram
+/// shows a path such as `src/main.rs:3` in plain text as a web address.
+fn written(review: &Review, shown: impl Fn(&str) -> String) -> Result<Written, String> {
     if review.notes.is_empty() {
         return Err("the review holds no comment".to_owned());
     }
     let text = review.text.trim();
-    let mut blocks = vec![if text.is_empty() { "Review:" } else { text }.to_owned()];
+    let opening = if text.is_empty() { "Review:" } else { text };
+    let mut blocks = vec![opening.to_owned()];
+    let mut quoted: Vec<String> = opening.lines().map(hook::prose).collect();
     for note in &review.notes {
         let Note {
             new,
@@ -827,12 +850,7 @@ fn prompt(review: &Review, shown: impl Fn(&str) -> String) -> Result<String, Str
         if old.as_ref().is_some_and(|old| old.commit.is_none()) {
             return Err("removed lines need the commit they were removed since".to_owned());
         }
-        let place = match (new, old) {
-            (Some(new), None) => new.at(&shown)?,
-            (None, Some(old)) => old.at(&shown)?,
-            (Some(new), Some(old)) => format!("{} (was {})", new.at(&shown)?, old.at(&shown)?),
-            (None, None) => return Err("a comment spans no lines".to_owned()),
-        };
+        let place = note.place(|lines| lines.at(&shown), str::to_owned)?;
         let text = text.trim();
         if text.is_empty() && suggestion.is_none() {
             return Err(format!("{place} has an empty comment"));
@@ -844,10 +862,7 @@ fn prompt(review: &Review, shown: impl Fn(&str) -> String) -> Result<String, Str
                 _ => Err(format!("{place}: {line:?} is no line of a diff")),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut block = vec![match suggestion {
-            Some(_) => format!("{place} (suggestion)"),
-            None => place,
-        }];
+        let mut block = Vec::new();
         match suggestion {
             Some(_) if new.as_ref().is_none_or(|new| new.commit.is_some()) => {
                 return Err("a suggestion rewrites lines of the file as it is".to_owned());
@@ -878,9 +893,39 @@ fn prompt(review: &Review, shown: impl Fn(&str) -> String) -> Result<String, Str
         if !text.is_empty() {
             block.push(text.to_owned());
         }
-        blocks.push(block.join("\n"));
+        let block = block.join("\n");
+        quoted.push(String::new());
+        quoted.push(note.place(|lines| lines.cited(&shown), hook::prose)?);
+        quoted.extend(block.lines().map(hook::prose));
+        blocks.push(format!("{place}\n{block}"));
     }
-    Ok(blocks.join("\n\n"))
+    Ok(Written {
+        prompt: blocks.join("\n\n"),
+        quote: hook::quoted(quoted),
+    })
+}
+
+impl Note {
+    /// Where the note points, with each of its ranges of lines as `lines` writes it and
+    /// the words between them as `words` does.
+    fn place(
+        &self,
+        lines: impl Fn(&Lines) -> Result<String, String>,
+        words: impl Fn(&str) -> String,
+    ) -> Result<String, String> {
+        let place = match (&self.new, &self.old) {
+            (Some(new), None) => lines(new)?,
+            (None, Some(old)) => lines(old)?,
+            (Some(new), Some(old)) => {
+                [lines(new)?, words(" (was "), lines(old)?, words(")")].concat()
+            }
+            (None, None) => return Err("a comment spans no lines".to_owned()),
+        };
+        Ok(match self.suggestion {
+            Some(_) => place + &words(" (suggestion)"),
+            None => place,
+        })
+    }
 }
 
 impl Lines {
@@ -900,6 +945,22 @@ impl Lines {
             format!("{file}:{from}")
         } else {
             format!("{file}:{from}-{to}")
+        })
+    }
+
+    /// The lines in markdown: a link to them in the file as it is, which
+    /// `rich_markdown` has the page open. Lines of a commit, which the page opens by no
+    /// link, are in a code span, and so are those of a path that the destination of a
+    /// link cannot hold.
+    fn cited(&self, shown: impl Fn(&str) -> String) -> Result<String, String> {
+        let at = self.at(&shown)?;
+        let file = shown(&self.path);
+        let linked = self.commit.is_none() && !file.contains(['<', '>', '\\', '#', '\n']);
+        Ok(if linked {
+            let Self { from, to, .. } = *self;
+            format!("[{}](<{file}#L{from}-L{to}>)", hook::prose(&at))
+        } else {
+            code(&at)
         })
     }
 }
@@ -938,9 +999,10 @@ impl Machine {
             } => answer.send(self.tree(&visit, &path)).is_err(),
             Asked::Review {
                 visit,
-                prompt,
+                review,
+                since,
                 answer,
-            } => answer.send(self.reviewed(visit, prompt)).is_err(),
+            } => answer.send(self.reviewed(visit, review, since)).is_err(),
         };
         if refused {
             log::info!("web: the page stopped waiting for its answer");
@@ -982,8 +1044,14 @@ impl Machine {
 
     /// Types a review into its session as a reply from the chat is typed. The review is
     /// posted first, quoted in the session's place, so the turn it starts replies to it,
-    /// and so does a reply that resumes an exited session.
-    fn reviewed(&mut self, visit: Visit, prompt: String) -> Result<(), String> {
+    /// and so does a reply that resumes an exited session. The links of the quote open
+    /// the files with their changes since `since`.
+    fn reviewed(
+        &mut self,
+        visit: Visit,
+        review: Written,
+        since: Option<String>,
+    ) -> Result<(), String> {
         let id = visit.session;
         let (dir, place) = if let Some(session) = self.sessions.get(&id) {
             (session.dir.clone(), session.home(&self.telegram))
@@ -1007,13 +1075,14 @@ impl Machine {
             }
         }
         let head = hook::Head::new(&dir, &id, None);
-        let post = hook::compose(&head, "", "", &hook::quote(&prompt));
+        let links = Links::new(self.app, &id, since);
+        let post = hook::compose(&head, "", "", &rich_markdown(&review.quote, links.as_ref()));
         let message = self
             .telegram
             .post(place, &post, Sound::Silent, None)
             .ok_or("Telegram refused the review")?;
         let ask = Ask {
-            text: prompt,
+            text: review.prompt,
             files: Vec::new(),
             place,
             message,
@@ -1199,7 +1268,9 @@ mod tests {
             },
         ];
         assert_eq!(
-            prompt(&review(notes), str::to_owned).expect("a prompt"),
+            written(&review(notes), str::to_owned)
+                .expect("a prompt")
+                .prompt,
             "Review:\n\
              \n\
              src/telegram.rs:622 (suggestion)\n\
@@ -1245,7 +1316,9 @@ mod tests {
         };
         let review = review(vec![replaced, removed, added]);
         assert_eq!(
-            prompt(&review, |path| format!("sub/{path}")).expect("a prompt"),
+            written(&review, |path| format!("sub/{path}"))
+                .expect("a prompt")
+                .prompt,
             "Review:\n\
              \n\
              sub/src/b.rs:4 (was 0123456789ab:src/a.rs:3-4)\n\
@@ -1269,6 +1342,41 @@ mod tests {
     }
 
     #[test]
+    fn the_chat_quotes_a_review_with_each_place_in_a_link_or_a_code_span() {
+        let replaced = Note {
+            new: Some(lines("src/b c.rs", 4, 5)),
+            old: Some(committed("src/a.rs", 3, 4)),
+            lines: vec!["-y".to_owned(), "+z".to_owned()],
+            text: "why".to_owned(),
+            suggestion: None,
+        };
+        let fragment = Note {
+            new: Some(lines("c#.rs", 1, 1)),
+            ..note(1, 1, "v", "", Some("w"))
+        };
+        let review = review(vec![replaced, fragment]);
+        assert_eq!(
+            written(&review, |path| format!("sub/{path}"))
+                .expect("a prompt")
+                .quote,
+            ">Review:  \n\
+             >  \n\
+             >[sub/src/b c\\.rs:4\\-5](<sub/src/b c.rs#L4-L5>) \\(was `0123456789ab:src/a.rs:3-4`\\)  \n\
+             >\\`\\`\\`diff  \n\
+             >\\-y  \n\
+             >\\+z  \n\
+             >\\`\\`\\`  \n\
+             >why  \n\
+             >  \n\
+             >`sub/c#.rs:1` \\(suggestion\\)  \n\
+             >\\`\\`\\`diff  \n\
+             >\\-v  \n\
+             >\\+w  \n\
+             >\\`\\`\\`"
+        );
+    }
+
+    #[test]
     fn a_suggestion_passes_over_the_removed_lines_it_spans() {
         let replaced = Note {
             new: Some(lines("a.rs", 4, 5)),
@@ -1283,7 +1391,9 @@ mod tests {
             suggestion: Some("x\nv".to_owned()),
         };
         assert_eq!(
-            prompt(&review(vec![replaced]), str::to_owned).expect("a prompt"),
+            written(&review(vec![replaced]), str::to_owned)
+                .expect("a prompt")
+                .prompt,
             "Review:\n\
              \n\
              a.rs:4-5 (was 0123456789ab:a.rs:4-5) (suggestion)\n\
@@ -1303,19 +1413,19 @@ mod tests {
             ..review(vec![note(3, 3, "x", "why", None)])
         };
         assert_eq!(
-            prompt(&review, str::to_owned).expect("a prompt"),
+            written(&review, str::to_owned).expect("a prompt").prompt,
             "fix these, then run the tests\n\nsrc/telegram.rs:3\n> x\nwhy"
         );
     }
 
     #[test]
     fn a_review_without_a_comment_is_refused() {
-        assert!(prompt(&review(vec![]), str::to_owned).is_err());
+        assert!(written(&review(vec![]), str::to_owned).is_err());
         let message = Review {
             text: "looks good".to_owned(),
             ..review(vec![])
         };
-        assert!(prompt(&message, str::to_owned).is_err());
+        assert!(written(&message, str::to_owned).is_err());
         for note in [
             note(3, 3, "x", " ", None),
             note(3, 2, "x", "why", None),
@@ -1325,7 +1435,7 @@ mod tests {
                 ..note(3, 3, "x", "why", None)
             },
         ] {
-            assert!(prompt(&review(vec![note]), str::to_owned).is_err());
+            assert!(written(&review(vec![note]), str::to_owned).is_err());
         }
     }
 
@@ -1337,26 +1447,26 @@ mod tests {
             lines: vec!["-x".to_owned()],
             ..note(0, 0, "", "why", None)
         };
-        assert!(prompt(&review(vec![removed(lines("a.rs", 2, 2))]), str::to_owned).is_err());
+        assert!(written(&review(vec![removed(lines("a.rs", 2, 2))]), str::to_owned).is_err());
         let short = Lines {
             commit: Some(SINCE[..12].to_owned()),
             ..lines("a.rs", 2, 2)
         };
-        assert!(prompt(&review(vec![removed(short)]), str::to_owned).is_err());
+        assert!(written(&review(vec![removed(short)]), str::to_owned).is_err());
         let suggested = Note {
             suggestion: Some("y".to_owned()),
             ..removed(committed("a.rs", 2, 2))
         };
-        assert!(prompt(&review(vec![suggested]), str::to_owned).is_err());
+        assert!(written(&review(vec![suggested]), str::to_owned).is_err());
         let past = Note {
             new: Some(committed("a.rs", 2, 2)),
             ..note(0, 0, "x", "", Some("y"))
         };
-        assert!(prompt(&review(vec![past]), str::to_owned).is_err());
+        assert!(written(&review(vec![past]), str::to_owned).is_err());
         let unmarked = Note {
             lines: vec!["x".to_owned()],
             ..removed(committed("a.rs", 2, 2))
         };
-        assert!(prompt(&review(vec![unmarked]), str::to_owned).is_err());
+        assert!(written(&review(vec![unmarked]), str::to_owned).is_err());
     }
 }
