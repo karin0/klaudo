@@ -1,12 +1,13 @@
 # Topics and conversations
 
 A private chat is split into topics once topic mode is on for the bot in BotFather, and
-a group is when it is a forum. A private chat in topic mode takes no message outside
-every topic, since one sent there opens a topic of its own. A topic reaches only its own
-sessions, so a message sent outside every topic by mistake reaches no session. The
-daemon reads which chats are split into topics once as it starts, so turning topic mode
-on or off applies after a restart. Topic mode slows the whole private chat. A reply to
-`/new` shows several seconds later where topic mode is on than where it is off.
+a group is when it is a forum. In a private chat in topic mode, a message sent outside
+every topic opens a topic of its own, unless it replies to a message there. A topic
+reaches only its own sessions, so a message sent outside every topic by mistake reaches
+no session. The daemon reads which chats are split into topics once as it starts, so
+turning topic mode on or off applies after a restart. Topic mode slows the whole private
+chat. A reply to `/new` shows several seconds later where topic mode is on than where it
+is off.
 
 A session is in its project's chat, in the topic its last message went to. A session
 that has not posted there yet takes the topic of the most recent session of its project,
