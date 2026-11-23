@@ -15,6 +15,13 @@ The documents under `docs/` record the behavior and design of the code each one 
 - [docs/review.md](docs/review.md): the review page, in `src/web.rs`, `src/changes.rs`,
   `src/listen/review.rs`, `src/listen/diff.rs` and `web/`.
 
+The integration tests of the behavior each document records are in the module of the same
+name under `tests/integration/`, so a new test goes beside the others of its document.
+They run the daemon and the hook against the stand-in Telegram server of
+`tests/integration/common.rs`. The modules form one test binary, since a binary per file
+would compile `common.rs` into each, where the helpers a file leaves unused fail the
+build as dead code.
+
 ## Checks
 
 `./check.sh` runs every check and the release build. `pnpm -C web dev` serves the
