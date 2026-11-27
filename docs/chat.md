@@ -25,7 +25,7 @@ types through `send-keys`, the path a person's own typing takes.
 The text keeps its newlines, quotes and non-ASCII. Telegram keeps the address of a link
 and the marks of code apart from a message's text, so the daemon writes links, code and
 code blocks back into the text as markdown. A message whose text reached an input box
-gets a 👀 reaction once Claude Code reports the prompt.
+gets a 👾 reaction once Claude Code reports the prompt.
 
 A photo or a file sent in the chat is saved under `$XDG_STATE_HOME/klaudo/files/`, and
 the prompt is its caption followed by the path of each file on a line of its own, in a
@@ -91,7 +91,7 @@ has to stay, since deleting it brings the anchor's box back.
 `/attach` shows the terminal of the session a message would reach on another device,
 for the dialogs a reply cannot answer, such as the `/rewind` picker. It runs the program
 `ATTACH_COMMAND` names with the session's tmux pane and the socket of its tmux server as
-its two arguments, and marks the message with 👀 once the program succeeds. A session
+its two arguments, and marks the message with 👾 once the program succeeds. A session
 that has exited is resumed in a window first, which the terminal then shows starting.
 A window the daemon opened has no session to reach until its `SessionStart`, which
 Claude Code reports only after dialogs such as the one asking whether a folder is

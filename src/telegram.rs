@@ -41,7 +41,7 @@ const PLACEHOLDER_MAX: usize = 64;
 /// The longest name Telegram gives a topic.
 const TOPIC_NAME_MAX: usize = 128;
 /// What the daemon leaves on a message whose text reached a session's input box.
-const SEEN: &str = "👀";
+const ACKNOWLEDGED: &str = "👾";
 /// What a cut body ends with.
 pub const ELLIPSIS: char = '\u{2026}';
 
@@ -335,7 +335,9 @@ impl Telegram {
         self.call(&SetMessageReaction {
             chat_id: chat,
             message_id,
-            reaction: &[Reaction::Emoji { emoji: SEEN }],
+            reaction: &[Reaction::Emoji {
+                emoji: ACKNOWLEDGED,
+            }],
         });
     }
 
