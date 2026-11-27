@@ -24,7 +24,10 @@ types through `send-keys`, the path a person's own typing takes.
 
 The text keeps its newlines, quotes and non-ASCII. Telegram keeps the address of a link
 and the marks of code apart from a message's text, so the daemon writes links, code and
-code blocks back into the text as markdown. A message whose text reached an input box
+code blocks back into the text as markdown. A reply quoting part of a message is typed
+under that part, written as a markdown quote, so the session sees which words the reply
+answers, while a slash command is typed alone, since it would not run under a quote. A
+message whose text reached an input box
 gets a 👾 reaction once Claude Code reports the prompt.
 
 A photo or a file sent in the chat is saved under `$XDG_STATE_HOME/klaudo/files/`, and

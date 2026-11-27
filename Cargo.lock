@@ -666,7 +666,7 @@ dependencies = [
 [[package]]
 name = "kuriero"
 version = "0.1.0"
-source = "git+https://github.com/karin0/kuriero.git?branch=main#4763f74468ef57e8af6596c2d067d75011cec7b5"
+source = "git+https://github.com/karin0/kuriero.git?branch=main#9b9e88765b8aaea7fc44f8efe064cd6c21c29000"
 dependencies = [
  "log",
  "serde",

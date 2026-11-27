@@ -253,7 +253,7 @@ impl Machine {
             return;
         }
         let ask = Ask {
-            text: unaddressed(&text.marked),
+            text: to_type(message, &text),
             files,
             place,
             message: carrier,
@@ -1056,7 +1056,7 @@ impl Machine {
             return;
         }
         let ask = Ask {
-            text: unaddressed(&text.marked),
+            text: to_type(asked, &text),
             files,
             place,
             message: asked.id,
@@ -1381,6 +1381,34 @@ fn literal(text: &str) -> String {
     }
     let end = text.find(char::is_whitespace).unwrap_or(text.len());
     format!("`{}`{}", &text[..end], &text[end..])
+}
+
+/// What `message`, whose text is `text`, types into a session: the part of a message it
+/// quotes as a markdown quote over the text, or a command alone, which would not run
+/// under a quote.
+fn to_type(message: &Message, text: &Written) -> String {
+    let text = unaddressed(&text.marked);
+    let quoted = match &message.quote {
+        Some(quote) if command(&text).is_none() => {
+            let paragraphs = if quote.rich_texts.is_empty() {
+                quote.text.clone()
+            } else {
+                let paragraphs: Vec<_> = quote.rich_texts.iter().map(plain).collect();
+                paragraphs.join("\n")
+            };
+            paragraphs
+                .lines()
+                .map(|line| format!("> {line}").trim_end().to_owned())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        _ => String::new(),
+    };
+    [quoted, text]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// `text` without the `@<bot>` a group's command menu appends to a command, which Claude

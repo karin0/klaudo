@@ -279,6 +279,55 @@ fn files_sent_in_the_chat_are_typed_as_their_paths() {
     let _ = session.wait();
 }
 
+/// A reply quoting part of a message is typed under the quoted part, written as a
+/// markdown quote, so the session sees which words the reply answers. A quote of a rich
+/// message, as every turn's is, carries the quoted part as rich text, one per paragraph.
+/// A command quoting a message is typed alone, so that it still runs.
+#[test]
+fn a_quoted_reply_is_typed_under_its_quote() {
+    let (temporary, _calls, chat) = prepare("quoted");
+    let root = temporary.path();
+    let (session, pid) = terminal(root);
+    let daemon = guested(root, pid);
+    let typed = || std::fs::read_to_string(root.join("typed")).unwrap_or_default();
+    let quoting = |text: &str, quote: serde_json::Value| {
+        chat.push(json!({
+            "chat": {"id": GROUP},
+            "from": person(OWNER),
+            "text": text,
+            "reply_to_message": delivered(from_session("01234567"), GROUP),
+            "quote": quote,
+        }));
+    };
+    let mut prompt = String::new();
+    let mut expect = |text: &str| {
+        let before = prompt.len();
+        prompt.push_str(text);
+        wait_for(|| typed().len() > before, "the message was never typed");
+        assert_eq!(typed(), prompt);
+    };
+
+    quoting(
+        "why",
+        json!({"text": "the first line\n\nthe third line", "position": 0}),
+    );
+    expect("> the first line\n>\n> the third line\n\nwhy");
+    quoting(
+        "how",
+        json!({"text": "", "position": 3, "is_manual": true, "rich_texts": [
+            ["the ", {"type": "bold", "text": "first"}, " paragraph"],
+            "the second",
+        ]}),
+    );
+    expect("> the first paragraph\n> the second\n\nhow");
+    quoting("/compact", json!({"text": "the first line", "position": 0}));
+    expect("/compact");
+    drop(daemon);
+    let mut session = session;
+    let _ = session.kill();
+    let _ = session.wait();
+}
+
 /// A session in pane `%1`, the shell `script` runs on a terminal of its own, which the
 /// panes of the recording tmux show. Its hooks report from inside the pane that it
 /// submitted a prompt whose transcript is at `transcript` and began answering, and it
