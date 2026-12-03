@@ -223,7 +223,7 @@ pub fn run() {
         ended_file,
         files,
         albums: Vec::new(),
-        limits: None,
+        limits: BTreeMap::new(),
         attach,
         issues,
         guest_push: crate::telegram::flag("GUEST_PUSH"),
@@ -522,6 +522,11 @@ impl Session {
         self.trail.home(telegram.chat(&self.dir))
     }
 
+    /// The Claude Code config directory it runs in.
+    fn config(&self) -> Option<&Path> {
+        transcript::config_dir(&self.transcript.as_ref()?.path)
+    }
+
     fn transcript_path(&self) -> Option<PathBuf> {
         self.transcript
             .as_ref()
@@ -551,8 +556,10 @@ struct Machine {
     files: PathBuf,
     /// The albums whose messages are still arriving.
     albums: Vec<Album>,
-    /// The limits a status line last reported, and when, in Unix seconds.
-    limits: Option<(Limits, u64)>,
+    /// The limits a status line last reported for each Claude Code config directory, and
+    /// when, in Unix seconds. Each directory holds a login of its own, which may be to
+    /// another account.
+    limits: BTreeMap<PathBuf, (Limits, u64)>,
     /// The program `/attach` runs to show a pane on another terminal.
     attach: Program,
     /// The program `/issues` runs to list or file the issues of a project.

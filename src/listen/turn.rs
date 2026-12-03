@@ -994,9 +994,9 @@ impl Machine {
         }
         let mut closing = session.closing.take().expect("an answer waiting");
         let (model, hit, spent) = (session.model.clone(), session.hit(), session.spent());
+        let limits = session.config().and_then(|config| self.limits.get(config));
         let context = session.context();
-        if let Some(line) = status_line(model.as_deref(), context, hit, spent, self.limits.as_ref())
-        {
+        if let Some(line) = status_line(model.as_deref(), context, hit, spent, limits) {
             closing.answer.markdown = format!("{}\n\n{line}", closing.answer.markdown);
         }
         self.answer(id, &closing);
@@ -1162,9 +1162,9 @@ impl Machine {
         let thread = turn.thread;
         let mut footer = status(elapsed, turn.seed);
         let (model, hit, spent) = (session.model.clone(), session.hit(), session.spent());
+        let limits = session.config().and_then(|config| self.limits.get(config));
         let context = session.context();
-        if let Some(line) = status_line(model.as_deref(), context, hit, spent, self.limits.as_ref())
-        {
+        if let Some(line) = status_line(model.as_deref(), context, hit, spent, limits) {
             footer = format!("{footer}\n\n{line}");
         }
         let mut shown = hook::compose(&head, &took(elapsed), "", &running(&text, &footer));

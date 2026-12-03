@@ -70,6 +70,12 @@ enum Spent {
     Unpriced,
 }
 
+/// The Claude Code config directory that keeps `transcript` at
+/// `<config>/projects/<project>/<id>.jsonl`.
+pub(super) fn config_dir(transcript: &Path) -> Option<&Path> {
+    transcript.ancestors().nth(3)
+}
+
 impl Transcript {
     /// Read from where it and the transcripts of its subagents end when first heard of.
     pub(super) fn new(path: PathBuf) -> Self {

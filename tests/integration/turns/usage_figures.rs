@@ -1,4 +1,6 @@
 use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -50,6 +52,55 @@ fn a_running_turn_shows_the_status_line_figures() {
     drop(daemon);
 }
 
+/// Starts `session` in `cwd` with its transcript in the Claude Code config directory
+/// `config` under `root`, and returns the transcript.
+fn start(root: &Path, session: &str, cwd: &Path, config: &str) -> PathBuf {
+    let transcript = root
+        .join(config)
+        .join("projects/-a")
+        .join(format!("{session}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().expect("a project")).expect("a project");
+    std::fs::write(&transcript, "").expect("the transcript");
+    hook(
+        root,
+        &json!({"hook_event_name": "SessionStart", "session_id": session, "cwd": cwd,
+            "transcript_path": transcript}),
+    );
+    transcript
+}
+
+/// Runs a turn of `session`, whose transcript records the turn's end, and returns the
+/// answer that closes it.
+fn closed_turn(
+    root: &Path,
+    calls: &Receiver<Call>,
+    session: &str,
+    transcript: &Path,
+    prompt: &str,
+) -> String {
+    for mut event in [
+        json!({"hook_event_name": "UserPromptSubmit", "prompt": "go"}),
+        json!({"hook_event_name": "Stop", "last_assistant_message": "done"}),
+    ] {
+        event["prompt_id"] = json!(prompt);
+        event["session_id"] = json!(session);
+        event["cwd"] = json!(root);
+        hook(root, &event);
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(transcript)
+        .expect("the transcript");
+    writeln!(
+        file,
+        "{}",
+        json!({"type": "system", "subtype": "stop_hook_summary"})
+    )
+    .expect("the end of the turn");
+    let made = collect(calls, |call| call.label == "sendRichMessage ring");
+    made.last().expect("the answer").markdown.clone()
+}
+
 /// The last answer with how long ago each figure was reported left out, which is as long
 /// as the test took getting there.
 fn ageless(made: &[Call]) -> String {
@@ -75,8 +126,8 @@ fn ageless(made: &[Call]) -> String {
 }
 
 /// `/usage` answers from what the status lines last reported: the plan's limits from any
-/// session, and the context of the session a message would reach, under that session's
-/// head.
+/// session of a config directory, and the context of the session a message would reach,
+/// under that session's head.
 #[test]
 fn usage_is_answered_from_the_status_lines() {
     let (temporary, calls, chat) = prepare("status");
@@ -92,10 +143,7 @@ fn usage_is_answered_from_the_status_lines() {
 
     std::fs::create_dir(root.join("a")).expect("a project");
     for session in ["aaaaaaaa", "bbbbbbbb"] {
-        hook(
-            root,
-            &json!({"hook_event_name": "SessionStart", "session_id": session, "cwd": root.join("a")}),
-        );
+        start(root, session, &root.join("a"), ".claude");
     }
 
     let now = now();
@@ -179,32 +227,25 @@ fn usage_is_answered_from_the_status_lines() {
 }
 
 /// The answer that closes a turn ends with what `/usage` answers, in one line of the
-/// figures the status lines reported so far, whichever session reported the limits. The
-/// log records the limits and the size of a context window whenever they change.
+/// figures the status lines reported so far, whichever session of its config directory
+/// reported the limits. The log records the limits and the size of a context window
+/// whenever they change.
 #[test]
 fn a_turn_ends_with_a_status_line() {
     let (temporary, calls, _chat) = prepare("line");
     let root = temporary.path();
     let daemon = daemon(root);
+    let transcript = start(root, "aaaaaaaa", root, ".claude");
     let turn = |prompt: &str, line: &str| {
-        for mut event in [
-            json!({"hook_event_name": "UserPromptSubmit", "prompt": "go"}),
-            json!({"hook_event_name": "Stop", "last_assistant_message": "done"}),
-        ] {
-            event["prompt_id"] = json!(prompt);
-            event["session_id"] = json!("aaaaaaaa");
-            event["cwd"] = json!(root);
-            hook(root, &event);
-        }
-        let made = collect(&calls, |call| call.label == "sendRichMessage ring");
-        let answer = &made.last().expect("the answer").markdown;
+        let answer = closed_turn(root, &calls, "aaaaaaaa", &transcript, prompt);
         assert!(answer.ends_with(line), "{answer}");
     };
 
     turn("p1", "done");
     let now = now();
     let (five, seven) = (now + 3 * 3600 + 29 * 60 + 30, now + 62 * 3600 + 30);
-    // A program of its own reports the limits of a session the daemon never heard of.
+    // Another session of the same config directory reports the limits too.
+    start(root, "bbbbbbbb", root, ".claude");
     let limits = |five_used: f64, five_resets: u64, seven_used: f64| {
         status(
             root,
@@ -261,22 +302,105 @@ fn a_turn_ends_with_a_status_line() {
     limits(0.0, five + 5 * 3600, 8.0);
     turn("p6", "done\n\n`0% 8h30m · 8% 2d14h`");
     drop(daemon);
-    let log = std::fs::read_to_string(root.join("log.txt")).expect("the log");
-    let logged: Vec<&str> = log
-        .lines()
-        .filter_map(|line| Some(line.split_once("listen::usage > ")?.1))
-        .collect();
+    let config = root.join(".claude").display().to_string();
     assert_eq!(
-        logged,
+        logged(root),
         [
-            format!("limits: 5-hour 1% until {five}, 7-day 56.4% until {seven}"),
-            format!("limits: 5-hour 1.2% until {five}, 7-day 56.3% until {seven}"),
+            format!("limits {config}: 5-hour 1% until {five}, 7-day 56.4% until {seven}"),
+            format!("limits {config}: 5-hour 1.2% until {five}, 7-day 56.3% until {seven}"),
             "context aaaaaaaa: 1000000".to_owned(),
-            format!("limits: 5-hour 1.2% until {five}, 7-day 57% until {seven}"),
+            format!("limits {config}: 5-hour 1.2% until {five}, 7-day 57% until {seven}"),
             format!(
-                "limits: 5-hour 0% until {}, 7-day 8% until {seven}",
+                "limits {config}: 5-hour 0% until {}, 7-day 8% until {seven}",
                 five + 5 * 3600
             ),
+        ]
+    );
+}
+
+/// What the daemon logged of the limits and the context windows.
+fn logged(root: &Path) -> Vec<String> {
+    let log = std::fs::read_to_string(root.join("log.txt")).expect("the log");
+    log.lines()
+        .filter_map(|line| Some(line.split_once("listen::usage > ")?.1.to_owned()))
+        .collect()
+}
+
+/// Each Claude Code config directory holds a login of its own, which may be to another
+/// account, so the limits its sessions report are kept apart from another directory's,
+/// even when the other's five-hour window resets later. `/usage` shows each under the
+/// name of its directory, and a turn ends with the limits of its session's directory.
+/// The limits of a session the daemon has no transcript of are ignored.
+#[test]
+fn limits_are_kept_for_each_config_directory() {
+    let (temporary, calls, chat) = prepare("accounts");
+    let root = temporary.path();
+    let daemon = daemon(root);
+    let default = start(root, "aaaaaaaa", root, ".claude");
+    let other = start(root, "bbbbbbbb", root, ".work-claude");
+    let now = now();
+    let limits = |session: &str, five: (f64, u64), seven: (f64, u64)| {
+        status(
+            root,
+            &json!({
+                "session_id": session,
+                "rate_limits": {
+                    "five_hour": {"used_percentage": five.0, "resets_at": five.1},
+                    "seven_day": {"used_percentage": seven.0, "resets_at": seven.1},
+                },
+            }),
+        );
+    };
+    let (soon, later) = (now + 29 * 60 + 30, now + 3 * 3600 + 29 * 60 + 30);
+    let (week, other_week) = (now + 62 * 3600 + 30, now + 86 * 3600 + 30);
+    limits("aaaaaaaa", (10.0, soon), (20.0, week));
+    limits("bbbbbbbb", (1.0, later), (6.0, other_week));
+    limits("aaaaaaaa", (11.0, soon), (20.0, week));
+    // A session whose transcript the daemon never heard of belongs to no directory.
+    limits("cccccccc", (99.0, later), (99.0, week));
+
+    chat.says(OWNER, OWNER, "/usage");
+    let made = collect(&calls, |call| call.label == "sendMessage");
+    let answer = ageless(&made);
+    let (a, b) = (
+        root.join(".claude").display().to_string(),
+        root.join(".work-claude").display().to_string(),
+    );
+    let shown: Vec<&str> = answer
+        .lines()
+        .filter_map(|line| {
+            line.starts_with("<b>/")
+                .then_some(line)
+                .or_else(|| Some(line.split_once("</code>  ")?.1.split_once(',')?.0))
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            format!("<b>{a}</b>").as_str(),
+            "5-hour 11%",
+            "7-day 20%",
+            format!("<b>{b}</b>").as_str(),
+            "5-hour 1%",
+            "7-day 6%",
+        ]
+    );
+    assert!(
+        answer.ends_with(&format!("\nreported: {a} <ago>, {b} <ago>")),
+        "{answer}"
+    );
+
+    let answer = closed_turn(root, &calls, "aaaaaaaa", &default, "p1");
+    assert!(answer.ends_with("`11% 30m · 20% 2d14h`"), "{answer}");
+    let answer = closed_turn(root, &calls, "bbbbbbbb", &other, "p2");
+    assert!(answer.ends_with("`1% 3h30m · 6% 3d14h`"), "{answer}");
+    drop(daemon);
+    assert_eq!(
+        logged(root),
+        [
+            format!("limits {a}: 5-hour 10% until {soon}, 7-day 20% until {week}"),
+            format!("limits {b}: 5-hour 1% until {later}, 7-day 6% until {other_week}"),
+            format!("limits {a}: 5-hour 11% until {soon}, 7-day 20% until {week}"),
         ]
     );
 }

@@ -13,7 +13,7 @@ use crate::tmux::{self, Pane, Start};
 use super::render::code;
 use super::turn::{Ask, Thread, take_typed};
 use super::{Awaiting, Last, Machine, Opening, Own, STALL, Session, Trail, now_millis};
-use super::{attach, issues};
+use super::{attach, issues, transcript};
 
 /// What a message from the chat addresses when it opens a conversation rather than
 /// continuing one.
@@ -975,7 +975,11 @@ impl Machine {
         let config = match &start {
             Start::Resume(id) | Start::Fork { origin: id, .. } => {
                 self.windowable(id)?;
-                self.reported(id).1.and_then(config_dir).map(Path::to_owned)
+                self.reported(id)
+                    .1
+                    .and_then(transcript::config_dir)
+                    .filter(|config| !default_config(config))
+                    .map(Path::to_owned)
             }
             Start::New => None,
         };
@@ -1476,15 +1480,12 @@ fn label(menu: &Message, data: &str) -> Option<String> {
         .map(|button| button.text.clone())
 }
 
-/// The Claude Code config directory that keeps `transcript` at
-/// `<config>/projects/<project>/<id>.jsonl`, unless it is the default `~/.claude`.
-/// Claude Code reads its global config from `$CLAUDE_CONFIG_DIR/.claude.json` once the
-/// variable is set and from `~/.claude.json` otherwise, so passing the default would
-/// leave `~/.claude.json` behind.
-fn config_dir(transcript: &Path) -> Option<&Path> {
-    let config = transcript.ancestors().nth(3)?;
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    (config != home.join(".claude")).then_some(config)
+/// Whether `config` is Claude Code's default config directory, `~/.claude`. A window must
+/// not be passed the default, since Claude Code reads its global config from
+/// `$CLAUDE_CONFIG_DIR/.claude.json` once the variable is set and from `~/.claude.json`
+/// otherwise.
+fn default_config(config: &Path) -> bool {
+    std::env::var_os("HOME").is_some_and(|home| config == Path::new(&home).join(".claude"))
 }
 
 /// A directory as it would be typed in the chat, which `expand` reads back.

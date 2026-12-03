@@ -30,8 +30,11 @@ The status line is the one place Claude Code reports the context window and the 
 limits, so `klaudo status` forwards what it receives to the daemon and prints nothing. A
 session of the Agent SDK or the VS Code extension draws no status line, so a program
 that learns the limits some other way, such as from the SDK's rate limit events, can
-pipe them to `klaudo status` itself. Only `session_id` is required, and the limits count
-for every session of the machine, whichever session reports them:
+pipe them to `klaudo status` itself. Only `session_id` is required, and it must be the id
+of a session whose hooks have reported its transcript. Each Claude Code config directory
+holds a login of its own, which may be to another account, so the limits count for every
+session of the config directory that holds that transcript, whichever session reports
+them:
 
 ```json
 {"session_id": "…", "rate_limits": {

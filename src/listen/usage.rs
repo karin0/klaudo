@@ -9,7 +9,7 @@ use kuriero::Message;
 
 use crate::telegram::Admitted;
 
-use super::chat::{NEW, ago};
+use super::chat::{NEW, ago, tilde};
 use super::{Machine, Session, now_millis};
 
 /// What Claude Code hands a session's status line, as `klaudo status` forwards it. The
@@ -149,26 +149,24 @@ impl Machine {
     /// A status line reports whenever the session redraws it, which is too often for the
     /// state file and cheap to wait for again after a restart. Transcripts record neither
     /// the limits nor the size of the context window, so the log does whenever they change.
+    /// The limits are kept for the config directory of the session, since each directory
+    /// holds a login of its own, which may be to another account. A session reports them
+    /// only after its first call, once its hooks have reported its transcript.
     pub(super) fn status(&mut self, status: Status) {
         let now = now_millis() / 1000;
-        if let Some(limits) = status.rate_limits.filter(|limits| {
-            self.limits
-                .as_ref()
-                .is_none_or(|(held, _)| !limits.precede(held))
-        }) {
-            let logged = limits.logged();
-            if self
-                .limits
-                .as_ref()
-                .is_none_or(|(old, _)| old.logged() != logged)
-            {
-                log::info!("limits: {logged}");
-            }
-            self.limits = Some((limits, now));
-        }
         let Some(session) = self.sessions.get_mut(&status.session_id) else {
             return;
         };
+        if let Some((config, limits)) = session.config().zip(status.rate_limits) {
+            let held = self.limits.get(config);
+            if held.is_none_or(|(held, _)| !limits.precede(held)) {
+                let logged = limits.logged();
+                if held.is_none_or(|(old, _)| old.logged() != logged) {
+                    log::info!("limits {}: {logged}", tilde(config));
+                }
+                self.limits.insert(config.to_owned(), (limits, now));
+            }
+        }
         if let Some(model) = status.model {
             let effort = status.effort.map(|effort| format!(" {}", effort.level));
             session.model = Some(model.display_name + effort.as_deref().unwrap_or_default());
@@ -233,23 +231,33 @@ impl Machine {
                 None => "context: not reported yet".to_owned(),
             });
         }
-        match &self.limits {
-            Some((limits, at)) => {
-                for (name, limit) in limits.windows() {
-                    if let Some(limit) = limit {
-                        let left = Duration::from_secs(limit.resets_at.saturating_sub(now));
-                        rows.push(format!(
-                            "{}{name} {:.0}%, resets in {}\n{UNDER}{}",
-                            gauge(limit.used_percentage),
-                            limit.used_percentage,
-                            until(left, " "),
-                            moment(limit.resets_at, &utc(limit.resets_at)),
-                        ));
-                    }
+        if self.limits.is_empty() {
+            rows.push("limits: not reported yet".to_owned());
+        }
+        // A config directory is labeled only beside another, so a machine with one carries
+        // no label.
+        let named = self.limits.len() > 1;
+        for (config, (limits, at)) in &self.limits {
+            let label = if named {
+                let config = crate::hook::html(&tilde(config));
+                rows.push(format!("<b>{config}</b>"));
+                config
+            } else {
+                "limits".to_owned()
+            };
+            for (name, limit) in limits.windows() {
+                if let Some(limit) = limit {
+                    let left = Duration::from_secs(limit.resets_at.saturating_sub(now));
+                    rows.push(format!(
+                        "{}{name} {:.0}%, resets in {}\n{UNDER}{}",
+                        gauge(limit.used_percentage),
+                        limit.used_percentage,
+                        until(left, " "),
+                        moment(limit.resets_at, &utc(limit.resets_at)),
+                    ));
                 }
-                ages.push(format!("limits {}", ago_since(now, *at)));
             }
-            None => rows.push("limits: not reported yet".to_owned()),
+            ages.push(format!("{label} {}", ago_since(now, *at)));
         }
         if !ages.is_empty() {
             rows.push(format!("reported: {}", ages.join(", ")));
