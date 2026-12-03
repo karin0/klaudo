@@ -156,6 +156,80 @@ fn a_reply_to_a_session_that_exited_resumes_it() {
     drop(daemon);
 }
 
+/// A session whose transcript is in a Claude Code config directory other than the default
+/// `~/.claude`, as `CLAUDE_CONFIG_DIR` sets, is resumed in that directory, and one in the
+/// default is resumed without the variable, since setting it would move Claude Code's
+/// global config into `~/.claude`.
+#[test]
+fn a_session_resumes_in_the_config_directory_of_its_transcript() {
+    let (temporary, _calls, chat) = prepare("config");
+    let root = temporary.path();
+    let mut command = klaudo(root);
+    command.env("HOME", root);
+    let daemon = run_daemon(root, command);
+
+    let (own, default) = ("0123456789abcdef", "fedcba9876543210");
+    for (id, config) in [(own, ".work-claude"), (default, ".claude")] {
+        let transcript = root
+            .join(config)
+            .join("projects/-project")
+            .join(format!("{id}.jsonl"));
+        for event in ["SessionStart", "SessionEnd"] {
+            hook(
+                root,
+                &json!({
+                    "hook_event_name": event,
+                    "session_id": id,
+                    "cwd": root,
+                    "transcript_path": transcript,
+                }),
+            );
+        }
+    }
+    for id in [own, default] {
+        chat.replies(
+            OWNER,
+            OWNER,
+            "carry on",
+            &json!({"rich_message": {"blocks": [
+                {"type": "paragraph", "text": [{"type": "code", "text": &id[..8]}]},
+            ]}}),
+        );
+    }
+
+    let log = root.join("tmux.log");
+    let windows = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.starts_with("new-"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    wait_for(|| windows().len() == 2, "both sessions were resumed");
+    let window = |opening: &str, id: &str| {
+        format!(
+            "{opening} -P -F #{{pane_id}} #{{socket_path}} -c {} -n {} claude --resume '{id}'",
+            root.display(),
+            root.file_name().expect("a name").display()
+        )
+    };
+    assert_eq!(
+        windows(),
+        [
+            window(
+                &format!(
+                    "new-session -d -s klaudo -e CLAUDE_CONFIG_DIR={}",
+                    root.join(".work-claude").display()
+                ),
+                own
+            ),
+            window("new-window -t =klaudo:", default),
+        ]
+    );
+    drop(daemon);
+}
+
 /// A session that a program runs through the Agent SDK gets no window, neither a branch
 /// while it runs nor a resumption once it has exited, and a message reaching it is told
 /// why. The pane the program was started in is not the session's, so the message is not

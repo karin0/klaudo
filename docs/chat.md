@@ -70,8 +70,13 @@ press by mistake, so stopping takes a command.
 ## Windows
 
 A reply to a session that has exited opens a window running `claude --resume` in the
-directory it ran in and types the reply once it is ready. The daemon remembers the
-directories of the last thousand exited sessions, across restarts and reboots.
+directory it ran in and types the reply once it is ready. A window resuming or branching
+a session sets `CLAUDE_CONFIG_DIR` to the Claude Code config directory that holds the
+session's transcript when that is not the default `~/.claude`, so a session started under
+another config directory, such as one logged into another account, continues there. A
+new conversation runs under the default, since the daemon cannot tell which account it is
+meant for. The daemon remembers the directories of the last thousand exited sessions,
+across restarts and reboots.
 
 A session that a program runs through the Agent SDK or print mode gets no window, so it
 is neither resumed nor branched, and a message reaching it is answered with the reason.

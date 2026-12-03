@@ -1,6 +1,7 @@
 //! Delivering text to a session's terminal. `send-keys` reaches the input box of the
 //! TUI, so what arrives is a prompt the user typed rather than a message from a peer.
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -167,8 +168,9 @@ pub enum Start {
 
 /// Opens a window running a session in `cwd` as `start` says, and returns its pane. That
 /// session's own `SessionStart` says it is ready to type into, so nothing here waits for
-/// it.
-pub fn open(cwd: &Path, start: &Start) -> Result<Pane, String> {
+/// it. `config` is the Claude Code config directory to run it in, which the environment
+/// of the tmux server leaves to the default.
+pub fn open(cwd: &Path, start: &Start, config: Option<&Path>) -> Result<Pane, String> {
     let exact = format!("={OWNED_SESSION}");
     // `new-session -A` attaches to a session already there even with `-d`, and this
     // process has no terminal to attach with, so the first window opens the session.
@@ -181,6 +183,11 @@ pub fn open(cwd: &Path, start: &Start) -> Result<Pane, String> {
         command.args(["new-window", "-t", &format!("{exact}:")]);
     } else {
         command.args(["new-session", "-d", "-s", OWNED_SESSION]);
+    }
+    if let Some(config) = config {
+        let mut variable = OsString::from("CLAUDE_CONFIG_DIR=");
+        variable.push(config);
+        command.arg("-e").arg(variable);
     }
     let directory = cwd.to_str().ok_or("cwd is not utf-8")?;
     let name = cwd

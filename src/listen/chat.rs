@@ -927,20 +927,33 @@ impl Machine {
         self.telegram.anchor(place, &message, &placeholder, None)
     }
 
+    /// The program and the transcript the hooks of session `id` last reported, whether it
+    /// runs or has exited.
+    fn reported(&self, id: &str) -> (Option<&str>, Option<&Path>) {
+        match self.sessions.get(id) {
+            Some(session) => (
+                session.entrypoint.as_deref(),
+                session
+                    .transcript
+                    .as_ref()
+                    .map(|transcript| transcript.path.as_path()),
+            ),
+            None => self
+                .ended
+                .iter()
+                .find(|ended| ended.id == id)
+                .map_or((None, None), |ended| {
+                    (ended.entrypoint.as_deref(), ended.transcript.as_deref())
+                }),
+        }
+    }
+
     /// Refuses session `id` a window when a program runs it through the Agent SDK or print
     /// mode. The window would run a conversation that may hold text from strangers with
     /// the terminal's settings and permissions, which the program gave it none of, and the
     /// program may resume it again over the same transcript.
     fn windowable(&self, id: &str) -> Result<(), String> {
-        let entrypoint = match self.sessions.get(id) {
-            Some(session) => session.entrypoint.as_deref(),
-            None => self
-                .ended
-                .iter()
-                .find(|ended| ended.id == id)
-                .and_then(|ended| ended.entrypoint.as_deref()),
-        };
-        match entrypoint {
+        match self.reported(id).0 {
             Some(program) if program.starts_with("sdk-") => Err(format!(
                 "a program runs {} through {}, so it is not opened in a terminal",
                 code(&hook::address(id, None)),
@@ -959,9 +972,13 @@ impl Machine {
         start: Start,
         ask: Awaiting,
     ) -> Result<Pane, String> {
-        if let Start::Resume(id) | Start::Fork { origin: id, .. } = &start {
-            self.windowable(id)?;
-        }
+        let config = match &start {
+            Start::Resume(id) | Start::Fork { origin: id, .. } => {
+                self.windowable(id)?;
+                self.reported(id).1.and_then(config_dir).map(Path::to_owned)
+            }
+            Start::New => None,
+        };
         let resuming = self
             .opening
             .iter()
@@ -969,7 +986,7 @@ impl Machine {
             .map(|opening| opening.pane.clone());
         let stalls = resuming.is_none().then(|| Instant::now() + STALL);
         let pane = resuming
-            .map_or_else(|| tmux::open(&dir, &start), Ok)
+            .map_or_else(|| tmux::open(&dir, &start, config.as_deref()), Ok)
             .map_err(|error| format!("tmux: {}", hook::prose(&error)))?;
         self.opening.push(Opening {
             dir,
@@ -1457,6 +1474,17 @@ fn label(menu: &Message, data: &str) -> Option<String> {
         .flatten()
         .find(|button| button.callback_data.as_deref() == Some(data))
         .map(|button| button.text.clone())
+}
+
+/// The Claude Code config directory that keeps `transcript` at
+/// `<config>/projects/<project>/<id>.jsonl`, unless it is the default `~/.claude`.
+/// Claude Code reads its global config from `$CLAUDE_CONFIG_DIR/.claude.json` once the
+/// variable is set and from `~/.claude.json` otherwise, so passing the default would
+/// leave `~/.claude.json` behind.
+fn config_dir(transcript: &Path) -> Option<&Path> {
+    let config = transcript.ancestors().nth(3)?;
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    (config != home.join(".claude")).then_some(config)
 }
 
 /// A directory as it would be typed in the chat, which `expand` reads back.
