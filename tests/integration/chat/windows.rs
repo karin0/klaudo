@@ -156,6 +156,79 @@ fn a_reply_to_a_session_that_exited_resumes_it() {
     drop(daemon);
 }
 
+/// A session that a program runs through the Agent SDK gets no window, neither a branch
+/// while it runs nor a resumption once it has exited, and a message reaching it is told
+/// why. The pane the program was started in is not the session's, so the message is not
+/// typed there, and the refused message leaves the session where it was. A session of
+/// the editor is still offered a branch.
+#[test]
+fn a_session_a_program_runs_gets_no_window() {
+    let (temporary, calls, chat) = prepare("program");
+    let root = temporary.path();
+    let daemon = daemon(root);
+
+    let (program, editor) = ("0123456789abcdef", "fedcba9876543210");
+    let report_as = |entrypoint: &str, event: &str, session: &str| {
+        let mut command = klaudo(root);
+        command
+            .env("TMUX", format!("{},1,0", root.join("tmux.sock").display()))
+            .env("TMUX_PANE", "%1")
+            .env("CLAUDE_CODE_ENTRYPOINT", entrypoint);
+        report(
+            command,
+            &json!({"hook_event_name": event, "session_id": session, "cwd": root}),
+        );
+    };
+    report_as("sdk-py", "SessionStart", program);
+    report_as("claude-vscode", "SessionStart", editor);
+    let to = |id: &str| {
+        json!({"rich_message": {"blocks": [
+            {"type": "paragraph", "text": [{"type": "code", "text": &id[..8]}]},
+        ]}})
+    };
+    let refusal = "a program runs `01234567` through `sdk-py`, so it is not opened in a terminal";
+    chat.replies(OWNER, OWNER, "carry on", &to(program));
+    chat.replies(OWNER, OWNER, "carry on", &to(editor));
+    let made = collect(&calls, |call| call.markdown.starts_with("`fedcba98` "));
+    let said: Vec<_> = made
+        .iter()
+        .filter(|call| call.label.starts_with("sendRichMessage"))
+        .map(|call| {
+            (
+                call.markdown.as_str(),
+                call.body["reply_markup"].is_object(),
+            )
+        })
+        .collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0], (refusal, false));
+    assert!(
+        said[1].0.contains("runs outside tmux") && said[1].1,
+        "{said:?}"
+    );
+
+    report_as("sdk-py", "SessionEnd", program);
+    chat.replies(OWNER, OWNER, "pick it up", &to(program));
+    collect(&calls, |call| call.markdown == refusal);
+    // The refused message reached no conversation, so the editor's session is still the
+    // most recent.
+    chat.says(OWNER, OWNER, "and then");
+    let made = collect(&calls, |call| call.markdown.starts_with('`'));
+    let reached = made.last().expect("the answer");
+    assert!(
+        reached.markdown.starts_with("`fedcba98` "),
+        "{}",
+        reached.markdown
+    );
+    let log = std::fs::read_to_string(root.join("tmux.log")).unwrap_or_default();
+    assert!(
+        !log.lines()
+            .any(|line| line.starts_with("new-") || line.starts_with("paste-buffer")),
+        "{log}"
+    );
+    drop(daemon);
+}
+
 /// `/new` alone offers the projects that ran in its chat, an exited one among them, led by
 /// the project of the session the message would reach and then the most recent, and a
 /// press on one rewrites the menu into the anchor for it.

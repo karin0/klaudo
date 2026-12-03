@@ -321,6 +321,8 @@ pub fn within(root: &Path, program: &str) -> Command {
         .env("XDG_STATE_HOME", root.join("state"))
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
+        // What Claude Code hands every hook of a session in the terminal.
+        .env("CLAUDE_CODE_ENTRYPOINT", "cli")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("RUST_LOG")
         .stdin(Stdio::piped());

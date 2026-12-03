@@ -927,6 +927,29 @@ impl Machine {
         self.telegram.anchor(place, &message, &placeholder, None)
     }
 
+    /// Refuses session `id` a window when a program runs it through the Agent SDK or print
+    /// mode. The window would run a conversation that may hold text from strangers with
+    /// the terminal's settings and permissions, which the program gave it none of, and the
+    /// program may resume it again over the same transcript.
+    fn windowable(&self, id: &str) -> Result<(), String> {
+        let entrypoint = match self.sessions.get(id) {
+            Some(session) => session.entrypoint.as_deref(),
+            None => self
+                .ended
+                .iter()
+                .find(|ended| ended.id == id)
+                .and_then(|ended| ended.entrypoint.as_deref()),
+        };
+        match entrypoint {
+            Some(program) if program.starts_with("sdk-") => Err(format!(
+                "a program runs {} through {}, so it is not opened in a terminal",
+                code(&hook::address(id, None)),
+                code(program)
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Opens a window for a conversation as `start` says, and keeps what it was asked
     /// for until the session there reports that it is ready. A session already being
     /// resumed gets no second window, which would run it twice.
@@ -936,6 +959,9 @@ impl Machine {
         start: Start,
         ask: Awaiting,
     ) -> Result<Pane, String> {
+        if let Start::Resume(id) | Start::Fork { origin: id, .. } = &start {
+            self.windowable(id)?;
+        }
         let resuming = self
             .opening
             .iter()
@@ -975,15 +1001,15 @@ impl Machine {
                 .ok_or_else(|| unseen(address))?;
             let (dir, id) = (self.ended[index].dir.clone(), self.ended[index].id.clone());
             self.admits(ask.guest.as_deref(), &dir)?;
+            self.open(dir, Start::Resume(id), Awaiting::Prompt(ask))?;
             self.ended[index].trail.last = typed;
             self.save_ended();
-            return self
-                .open(dir, Start::Resume(id), Awaiting::Prompt(ask))
-                .map(drop);
+            return Ok(());
         };
         let (id, dir) = (id.clone(), session.dir.clone());
         self.admits(ask.guest.as_deref(), &dir)?;
         if session.pane.is_none() {
+            self.windowable(&id)?;
             self.confirm(&id, &ask);
             return Ok(());
         }
@@ -1077,6 +1103,7 @@ impl Machine {
     pub(super) fn terminal(&self, id: &str) -> Result<Pane, String> {
         let session = &self.sessions[id];
         let Some(pane) = session.pane.clone() else {
+            self.windowable(id)?;
             // Naming the terminal is what tells a session started as a background job,
             // which runs on a pty of its own, from one whose pane went away.
             let short = &id[..8.min(id.len())];

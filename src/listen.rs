@@ -97,7 +97,19 @@ struct Handoff {
     tmux: Option<String>,
     #[serde(default)]
     pane: Option<String>,
+    #[serde(default)]
+    entrypoint: Option<String>,
     event: Event,
+}
+
+impl Handoff {
+    /// The pane of its session's terminal. A program started inside tmux hands its pane
+    /// down to the sessions it runs, which take no typing there, so only the pane of a
+    /// session in the terminal is its own.
+    fn pane(&self) -> Option<Pane> {
+        let (server, pane) = self.tmux.as_ref().zip(self.pane.as_ref())?;
+        (self.entrypoint.as_deref() == Some("cli")).then(|| Pane::new(server, pane))
+    }
 }
 
 /// What a connection to the socket carries, from a hook, from the status line, or from
@@ -199,6 +211,7 @@ pub fn run() {
                 let mut session = Session::new(known.dir, process, pane, idle_since);
                 session.trail = known.trail;
                 session.transcript = known.transcript.map(Transcript::new);
+                session.entrypoint = known.entrypoint;
                 (known.id, session)
             })
             .collect(),
@@ -384,6 +397,10 @@ struct Session {
     /// The context its status line last reported, and when, in Unix seconds.
     window: Option<(Window, u64)>,
     transcript: Option<Transcript>,
+    /// The program running it, as Claude Code passes it to its hooks in
+    /// `CLAUDE_CODE_ENTRYPOINT`: `cli` for the terminal, `claude-vscode` for the editor,
+    /// and `sdk-` followed by the interface for the Agent SDK or print mode.
+    entrypoint: Option<String>,
     closing: Option<Closing>,
 }
 
@@ -484,6 +501,7 @@ impl Session {
             model: None,
             window: None,
             transcript: None,
+            entrypoint: None,
             closing: None,
         }
     }
@@ -558,6 +576,8 @@ struct Known {
     /// The transcript its hooks named, which only a running session reports.
     #[serde(default)]
     transcript: Option<PathBuf>,
+    #[serde(default)]
+    entrypoint: Option<String>,
 }
 
 /// A running session, with the process and the pane a message from the chat is typed
@@ -660,7 +680,8 @@ impl Machine {
                 self.hook(
                     handoff.process,
                     handoff.transcribed,
-                    handoff.tmux.zip(handoff.pane),
+                    handoff.pane(),
+                    handoff.entrypoint,
                     &handoff.event,
                 );
             }
@@ -702,7 +723,8 @@ impl Machine {
         &mut self,
         process: Process,
         transcribed: bool,
-        tmux: Option<(String, String)>,
+        pane: Option<Pane>,
+        entrypoint: Option<String>,
         event: &Event,
     ) {
         let id = event.session_id.clone();
@@ -718,7 +740,6 @@ impl Machine {
             }
             return;
         }
-        let pane = tmux.map(|(server, pane)| Pane::new(&server, &pane));
         let directory = event.directory();
         if !self.sessions.contains_key(&id) {
             let dir = directory
@@ -773,6 +794,7 @@ impl Machine {
         let session = self.sessions.get_mut(&id).expect("a session just listed");
         session.process = process;
         session.pane = pane;
+        session.entrypoint = entrypoint;
         session.idle_since = now_millis();
         if let Some(directory) = directory {
             session.dir = directory;
@@ -830,6 +852,7 @@ impl Machine {
                     dir: session.dir.clone(),
                     trail: session.trail.clone(),
                     transcript: session.transcript_path(),
+                    entrypoint: session.entrypoint.clone(),
                 },
                 process: session.process,
                 pane: session.pane.clone(),
@@ -1046,6 +1069,7 @@ impl Machine {
         self.exited(Known {
             id: id.to_owned(),
             transcript: session.transcript_path(),
+            entrypoint: session.entrypoint,
             dir: session.dir,
             trail: session.trail,
         });

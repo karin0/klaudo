@@ -27,7 +27,14 @@ impl Machine {
             .sessions
             .iter()
             .find(|(id, _)| id.starts_with(&address))
-            .map(|(id, session)| (id.clone(), session.dir.clone(), session.transcript_path()))
+            .map(|(id, session)| {
+                (
+                    id.clone(),
+                    session.dir.clone(),
+                    session.transcript_path(),
+                    session.entrypoint.clone(),
+                )
+            })
             .or_else(|| {
                 self.ended
                     .iter()
@@ -37,10 +44,11 @@ impl Machine {
                             ended.id.clone(),
                             ended.dir.clone(),
                             ended.transcript.clone(),
+                            ended.entrypoint.clone(),
                         )
                     })
             });
-        let Some((id, dir, path)) = found else {
+        let Some((id, dir, path, entrypoint)) = found else {
             return self.say(place, &unseen(&address));
         };
         if !self.reaches(from.guest.as_deref(), place, &dir) {
@@ -82,6 +90,7 @@ impl Machine {
                 ..Trail::default()
             },
             transcript: Some(transcript),
+            entrypoint,
         });
     }
 }

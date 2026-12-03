@@ -49,12 +49,16 @@ session takes no message from the chat until it next reports. `settings.json` de
 `AskUserQuestion`, whose dialog takes arrow keys and Enter, which pasted text cannot
 drive, so a session asks in text that a reply answers.
 
-A message to a running session outside tmux, such as one in an editor, has no terminal
-to be typed into, so the daemon answers it with a button. Pressed by the message's
-sender, the button opens a window running `claude --resume --fork-session`, which copies
-the conversation into a new session and leaves the original running, and types the
-message there once the branch is ready. The branch stays in the original's topic, and
-works on the same files as the original.
+Claude Code passes the name of the program running a session to its hooks in
+`CLAUDE_CODE_ENTRYPOINT`, `cli` for the terminal. Only such a session is typed into the
+tmux pane its hooks inherit in `$TMUX_PANE`, since a program started inside tmux hands
+its pane down to the sessions it runs, which read no typing there. A message to a
+running session outside tmux, such as one in an editor, has no terminal to be typed
+into, so the daemon answers it with a button. Pressed by the message's sender, the
+button opens a window running `claude --resume --fork-session`, which copies the
+conversation into a new session and leaves the original running, and types the message
+there once the branch is ready. The branch stays in the original's topic, and works on
+the same files as the original.
 
 `/stop` sends Escape to the pane of the session a message would reach while it runs a
 turn, after the check a reply goes through. The turn ends with a silent `#interrupted`
@@ -68,6 +72,13 @@ press by mistake, so stopping takes a command.
 A reply to a session that has exited opens a window running `claude --resume` in the
 directory it ran in and types the reply once it is ready. The daemon remembers the
 directories of the last thousand exited sessions, across restarts and reboots.
+
+A session that a program runs through the Agent SDK or print mode gets no window, so it
+is neither resumed nor branched, and a message reaching it is answered with the reason.
+Its conversation may hold text from strangers, which a window would run with the
+terminal's settings and permissions, and the program may resume it again over the same
+transcript. The daemon keeps the program each session's hooks last reported, whose
+name starts with `sdk-` for such a program.
 
 `/new <directory>` posts an anchor, and replying to it opens a window running `claude`
 there with the reply as its first prompt. `/new` alone offers a menu of the chat's
