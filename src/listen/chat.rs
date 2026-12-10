@@ -266,6 +266,7 @@ impl Machine {
             place,
             message: carrier,
             guest: from.guest,
+            stalls: None,
         };
         // A session that exited without saying so is resumed rather than typed into.
         self.sweep();
@@ -1046,9 +1047,9 @@ impl Machine {
             return Err(IN_DIALOG.to_owned());
         }
         ask.text = ask.prompt();
-        if !command(&ask.text)
-            .is_some_and(|(name, argument)| runs(name, argument, ask.guest.is_some()))
-        {
+        let prompt = !command(&ask.text)
+            .is_some_and(|(name, argument)| runs(name, argument, ask.guest.is_some()));
+        if prompt {
             let text = literal(&ask.text);
             ask.text = match &ask.guest {
                 Some(guest) => reminded(guest, &dir, self.guest_push, &text, &ask.files),
@@ -1058,6 +1059,10 @@ impl Machine {
         let pane = self.terminal(&id)?;
         pane.deliver(&ask.text)
             .map_err(|error| format!("tmux: {}", hook::prose(&error)))?;
+        // Claude Code runs text starting with `!` as a shell command, and reports no
+        // prompt for the turn that follows it.
+        let reported = prompt && !ask.text.starts_with('!');
+        ask.stalls = reported.then(|| Instant::now() + STALL);
         let session = self.sessions.get_mut(&id).expect("the session just found");
         session.asked.push_back(ask);
         session.idle_since = now_millis();
@@ -1116,6 +1121,7 @@ impl Machine {
             place,
             message: asked.id,
             guest: from.guest.clone(),
+            stalls: None,
         };
         let start = Start::Fork {
             origin: id.to_owned(),

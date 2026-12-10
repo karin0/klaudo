@@ -134,6 +134,62 @@ fn a_shell_command_is_moved_into_the_background_from_the_chat() {
     drop(daemon);
 }
 
+/// Text typed as a prompt that Claude Code has not reported within 5 seconds, as when it
+/// went in behind a draft in the input box, is answered once with the terminal's screen
+/// and a button that attaches to it. A prompt reported in time is answered with neither,
+/// and so is a shell command, which Claude Code never reports.
+#[test]
+fn a_prompt_claude_code_never_reports_shows_the_terminal() {
+    let (temporary, calls, chat) = prepare("unreported");
+    let root = temporary.path();
+    let mut env = std::fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("config/klaudo/env"))
+        .expect("credentials");
+    writeln!(env, "ATTACH_COMMAND=/bin/true").expect("the program");
+    std::fs::write(root.join("screen"), "❯ a draftunreported\n").expect("the screen");
+    let daemon = daemon(root);
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").expect("the transcript");
+    let mut session = talking(
+        root,
+        &transcript,
+        &[json!({"hook_event_name": "UserPromptSubmit", "prompt": "reported"})],
+    );
+    let made = collect(&calls, |call| call.markdown.contains('✻'));
+    let place = made.last().expect("the message showing the turn").chat;
+    let place = place.expect("the chat");
+    let typed = || std::fs::read_to_string(root.join("typed")).unwrap_or_default();
+
+    chat.says(place, OWNER, "reported");
+    wait_for(|| typed() == "reported", "the prompt was never typed");
+    std::fs::write(root.join("go-0"), "").expect("the gate");
+    collect(&calls, |call| call.label == "setMessageReaction");
+    chat.says(place, OWNER, "!true");
+    wait_for(|| typed().ends_with("!true"), "the command was never typed");
+    chat.says(place, OWNER, "unreported");
+    let made = collect(&calls, |call| call.markdown.contains("not reported"));
+    let shown: Vec<_> = made
+        .iter()
+        .filter(|call| call.markdown.contains("not reported"))
+        .collect();
+    let [shown] = shown[..] else {
+        panic!("the terminal was shown {} times", shown.len());
+    };
+    assert_eq!(
+        shown.markdown,
+        "Claude Code has not reported this as a prompt within 5s\n\n```\n❯ a draftunreported\n```"
+    );
+    assert_eq!(shown.reply, replying_to(9000));
+    assert_eq!(
+        shown.body["reply_markup"],
+        json!({"inline_keyboard": [[{"text": "Attach", "callback_data": "attach %1"}]]})
+    );
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
 /// The Enter after a reply would answer a dialog with its default choice, which approves
 /// a tool call, so a session waiting on one is typed nothing until it reports again. The
 /// chat is shown the end of the terminal's screen in place of Claude Code's own words,

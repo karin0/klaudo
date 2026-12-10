@@ -253,6 +253,9 @@ pub(super) struct Ask {
     pub(super) message: i64,
     /// The name of the guest who sent the text, which is `None` for the user.
     pub(super) guest: Option<String>,
+    /// When the chat is shown the terminal, unless Claude Code has reported the text as a
+    /// prompt by then. Only text typed as a prompt has one.
+    pub(super) stalls: Option<Instant>,
 }
 
 impl Ask {
@@ -1534,6 +1537,7 @@ mod tests {
             place: HERE,
             message,
             guest: None,
+            stalls: None,
         };
         let mut asked = VecDeque::from([ask("first", 1), ask("second", 2)]);
         assert_eq!(
@@ -1559,6 +1563,7 @@ mod tests {
                 place: HERE,
                 message,
                 guest: None,
+                stalls: None,
             }));
             typed(&asked, "compact").map(|ask| ask.message)
         };

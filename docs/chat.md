@@ -27,8 +27,14 @@ and the marks of code apart from a message's text, so the daemon writes links, c
 code blocks back into the text as markdown. A reply quoting part of a message is typed
 under that part, written as a markdown quote, so the session sees which words the reply
 answers, while a slash command is typed alone, since it would not run under a quote. A
-message whose text reached an input box
-gets a 👾 reaction once Claude Code reports the prompt.
+message whose text reached an input box gets a 👾 reaction once Claude Code reports the
+prompt. Text typed into an input box that holds a draft goes in behind it, and Claude
+Code submits the two as one prompt, or nothing when they read as an unknown command, and
+the text has been seen left unsubmitted too. So a message whose text Claude Code has not
+reported as a prompt 5 seconds after it was typed is answered with the end of the
+terminal's screen and a button that does what `/attach` does. Claude Code runs text
+starting with `!` as a shell command and starts a turn without reporting a prompt, so
+such a message waits for no report and gets no reaction.
 
 A photo or a file sent in the chat is saved under `$XDG_STATE_HOME/klaudo/files/`, and
 the prompt is its caption followed by the path of each file on a line of its own, in a

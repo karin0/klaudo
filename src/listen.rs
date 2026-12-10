@@ -48,9 +48,11 @@ use usage::{Limits, Status, Window};
 /// A session that exits on its own says so, and a message from the chat checks every
 /// session before it is routed.
 const SWEEP: Duration = Duration::from_secs(5);
-/// How long a window the daemon opened may go without its session starting before the
-/// chat is shown its screen, which may be a dialog only a terminal can answer. Claude
-/// Code is ready for input within a second.
+/// How long a window the daemon opened may go without its session starting, or text
+/// typed as a prompt without Claude Code reporting it, before the chat is shown the
+/// terminal's screen. That may be a dialog only a terminal can answer, or the text left
+/// in the input box. Claude Code is ready for input, and reports a prompt, within a
+/// second.
 const STALL: Duration = Duration::from_secs(5);
 /// How many hours a session in a window the daemon opened goes unheard from between
 /// turns before the window is closed, which frees its memory and leaves a reply to resume
@@ -922,8 +924,9 @@ impl Machine {
     /// The next moment `tick` has work: a tool call settling, a message falling due, a
     /// turn due to show its session typing or sent Escape and not seen stopping, an answer
     /// waiting for its transcript, a session idle long enough to close, or the sweep for a
-    /// session killed mid-turn or a window closed before its session started, or a window
-    /// whose session is late to start. With none, only an arrival wakes it.
+    /// session killed mid-turn or a window closed before its session started, a window
+    /// whose session is late to start, or text typed as a prompt that Claude Code is late
+    /// to report. With none, only an arrival wakes it.
     fn due(&self) -> Option<Instant> {
         let now = now_millis();
         let idle = self.sessions.values().filter_map(|session| {
@@ -958,6 +961,11 @@ impl Machine {
             )
             .chain(self.albums.iter().map(|album| album.due))
             .chain(self.opening.iter().filter_map(|opening| opening.stalls))
+            .chain(
+                self.sessions
+                    .values()
+                    .flat_map(|session| session.asked.iter().filter_map(|ask| ask.stalls)),
+            )
             .min()
     }
 
@@ -1004,8 +1012,9 @@ impl Machine {
         }
     }
 
-    /// Shows the chat the screen of each window whose session is late to start, once,
-    /// with a button that attaches to it where `ATTACH_COMMAND` is set.
+    /// Shows the chat the screen of each window whose session is late to start, and of
+    /// each session late to report text typed as a prompt, once, with a button that
+    /// attaches to it where `ATTACH_COMMAND` is set.
     fn stalled(&mut self) {
         let now = Instant::now();
         for opening in &mut self.opening {
@@ -1025,6 +1034,30 @@ impl Machine {
                 opening.ask.message(),
                 &attach::button(&self.attach, &opening.pane),
             );
+        }
+        for session in self.sessions.values_mut() {
+            for ask in &mut session.asked {
+                if ask.stalls.is_none_or(|at| at > now) {
+                    continue;
+                }
+                ask.stalls = None;
+                // The session may have been resumed outside tmux since it was typed into.
+                let Some(pane) = &session.pane else {
+                    continue;
+                };
+                let text = format!(
+                    "Claude Code has not reported this as a prompt within {}s{}",
+                    STALL.as_secs(),
+                    chat::fenced(pane)
+                );
+                self.telegram.buttoned(
+                    ask.place,
+                    &text,
+                    Sound::Silent,
+                    Some(ask.message),
+                    &attach::button(&self.attach, pane),
+                );
+            }
         }
     }
 
