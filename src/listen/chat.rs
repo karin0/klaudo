@@ -28,6 +28,7 @@ pub(super) const BRANCH: &str = "branch";
 pub(super) const ATTACH: &str = "attach";
 pub(super) const ISSUES: &str = "issues";
 const STOP: &str = "stop";
+const BACKGROUND: &str = "background";
 const REWIND: &str = "rewind";
 
 const CANCEL: &str = "cancel";
@@ -52,6 +53,10 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ),
     (RESUME, "Resume a recent conversation"),
     (STOP, "Interrupt the turn of the conversation it replies to"),
+    (
+        BACKGROUND,
+        "Move the running shell command of the conversation it replies to into the background",
+    ),
     (
         SPLIT,
         "Move the conversation it replies to into a topic of its own",
@@ -197,6 +202,9 @@ impl Machine {
             }
             Some((STOP, "")) => {
                 self.stop(from, replied);
+            }
+            Some((BACKGROUND, "")) => {
+                self.background(from, carrier, replied);
             }
             Some((REWIND, "")) => {
                 self.rewind(from, carrier, replied);

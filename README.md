@@ -78,6 +78,7 @@ resumed first. A photo or a file sent in the chat reaches the session as its pat
 | `/clear` | Open a conversation in the project of the one it replies to. |
 | `/resume` | Resume a recent conversation and move it here. |
 | `/stop` | Interrupt the running turn. |
+| `/background` | Move the running shell command into the background. |
 | `/split` | Move the conversation into a topic of its own. |
 | `/branch @<directory> [name]` | Branch the conversation into another directory. |
 | `/rewind` | Copy the conversation up to the end of the turn it replies to. |

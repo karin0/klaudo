@@ -67,6 +67,11 @@ last one is settled sends nothing. A background shell survives the interrupt and
 a turn of its own once it exits. A button on the message showing a turn would be easy to
 press by mistake, so stopping takes a command.
 
+`/background` sends Ctrl+B to the same pane, after the same check, which moves the Bash
+call the turn is running into the background, as a background shell, and lets the turn
+go on. The message gets a 👾 reaction once the key is sent. Ctrl+B does nothing while no
+Bash call runs, so the turn shows whether a call moved.
+
 ## Windows
 
 A reply to a session that has exited opens a window running `claude --resume` in the

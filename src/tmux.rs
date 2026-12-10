@@ -104,11 +104,23 @@ impl Pane {
         run(self.tmux().args(["send-keys", "-t", &self.id, "Enter"]))
     }
 
-    /// Escape interrupts the turn a session is running. Copy mode would take it to end
-    /// the mode, so the mode is left first, as for a delivery.
+    /// Escape interrupts the turn a session is running.
     pub fn interrupt(&self) -> Result<(), String> {
+        self.press("Escape")
+    }
+
+    /// Ctrl+B moves the Bash call a turn is running into the background, and does nothing
+    /// while no such call runs. A person in tmux presses it twice, since tmux takes the
+    /// first as its prefix, but `send-keys` bypasses tmux's key bindings.
+    pub fn background(&self) -> Result<(), String> {
+        self.press("C-b")
+    }
+
+    /// Copy mode would take the key for its own key table, so the mode is left first, as
+    /// for a delivery.
+    fn press(&self, key: &str) -> Result<(), String> {
         run(self.tmux().args(["copy-mode", "-q", "-t", &self.id]))?;
-        run(self.tmux().args(["send-keys", "-t", &self.id, "Escape"]))
+        run(self.tmux().args(["send-keys", "-t", &self.id, key]))
     }
 
     fn paste(&self, text: &str) -> Result<(), String> {

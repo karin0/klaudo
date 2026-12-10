@@ -100,6 +100,40 @@ fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
     drop(daemon);
 }
 
+/// `/background` sends the session a message reaches Ctrl+B while it runs a turn, and
+/// marks the message once the key is sent.
+#[test]
+fn a_shell_command_is_moved_into_the_background_from_the_chat() {
+    let (temporary, calls, chat) = prepare("background");
+    let root = temporary.path();
+    let daemon = daemon(root);
+    let presses = || {
+        std::fs::read_to_string(root.join("tmux.log"))
+            .unwrap_or_default()
+            .matches("send-keys -t %1 C-b")
+            .count()
+    };
+
+    chat.says(OWNER, OWNER, "/background");
+    collect(&calls, |call| {
+        call.markdown == "no turn is running in that conversation"
+    });
+
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").expect("the transcript");
+    let mut session = talking(root, &transcript, &[]);
+    let made = collect(&calls, |call| call.markdown.contains('✻'));
+    let live = made.last().expect("the message showing the turn").clone();
+    chat.says(live.chat.expect("the chat"), OWNER, "/background");
+    let made = collect(&calls, |call| call.label == "setMessageReaction");
+    let reaction = made.last().expect("the reaction");
+    assert_eq!((reaction.chat, reaction.target), (live.chat, Some(9000)));
+    assert_eq!(presses(), 1);
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
 /// The Enter after a reply would answer a dialog with its default choice, which approves
 /// a tool call, so a session waiting on one is typed nothing until it reports again. The
 /// chat is shown the end of the terminal's screen in place of Claude Code's own words,

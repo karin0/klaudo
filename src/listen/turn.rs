@@ -14,12 +14,12 @@ use kuriero::Message;
 use crate::telegram::{self, Admitted, MAX_BLOCKS, MAX_BYTES, Place, Post, Sound};
 use crate::web::Links;
 
-use super::Machine;
 use super::attach;
 use super::chat::{NEW, fenced, unreminded};
 use super::render::{Call, Outcome, RESULT_MAX, SUMMARY_MAX, first_line, listing, took};
 use super::transcript::{self, Block, Transcript};
 use super::usage::status_line;
+use super::{Machine, Session};
 
 /// The longest the message showing an open segment goes without its clock advancing,
 /// so a turn that goes quiet inside a long tool call still reads as running.
@@ -39,7 +39,8 @@ const TYPING: Duration = Duration::from_secs(4);
 /// rewritten, so a `Stop` arriving milliseconds behind its answer takes over and the
 /// answer does not stand in the chat twice.
 const SETTLE: Duration = Duration::from_millis(100);
-/// What `/stop` reaching a session without a running turn is answered with.
+/// What `/stop` or `/background` reaching a session without a running turn is answered
+/// with.
 const NOTHING_RUNS: &str = "no turn is running in that conversation";
 /// How long a turn sent Escape has to show up interrupted in its transcript before the
 /// chat hears that it did not stop.
@@ -1192,27 +1193,67 @@ impl Machine {
         }
     }
 
+    /// The session a message replying to `replied` would reach, while it runs a turn and
+    /// `from` may reach it. The chat hears why when there is none.
+    fn running_session(
+        &self,
+        from: &Admitted,
+        replied: Option<&Message>,
+    ) -> Option<(&String, &Session)> {
+        let place = from.place;
+        let address = match self.addressee(place, replied) {
+            Ok(address) => address.filter(|address| address != NEW),
+            Err(error) => {
+                self.say(place, error);
+                return None;
+            }
+        };
+        let Some((id, session)) = address.and_then(|address| self.addressed(&address)) else {
+            self.say(place, NOTHING_RUNS);
+            return None;
+        };
+        if !self.reaches(from.guest.as_deref(), place, &session.dir) {
+            return None;
+        }
+        if session.turn.is_none() {
+            self.say(place, NOTHING_RUNS);
+            return None;
+        }
+        Some((id, session))
+    }
+
+    /// `/background` sends Ctrl+B to the session a message would reach while it runs a
+    /// turn, and marks the message once the key is sent. The turn goes on, and shows the
+    /// call it moved as any other.
+    pub(super) fn background(&self, from: &Admitted, asked: i64, replied: Option<&Message>) {
+        let place = from.place;
+        let Some((id, _)) = self.running_session(from, replied) else {
+            return;
+        };
+        let sent = self.terminal(id).and_then(|pane| {
+            pane.background()
+                .map_err(|error| format!("tmux: {}", hook::prose(&error)))
+        });
+        match sent {
+            Ok(()) => self.telegram.acknowledge(place.chat, asked),
+            Err(error) => self.say(place, &error),
+        }
+    }
+
     /// `/stop` sends Escape to the session a message would reach while it runs a turn,
     /// once until the transcript says whether the turn stopped, since a second Escape on
     /// an idle prompt opens the `/rewind` picker.
     pub(super) fn stop(&mut self, from: &Admitted, replied: Option<&Message>) {
         let place = from.place;
-        let address = match self.addressee(place, replied) {
-            Ok(address) => address.filter(|address| address != NEW),
-            Err(error) => return self.say(place, error),
-        };
-        let Some((id, session)) = address.and_then(|address| self.addressed(&address)) else {
-            return self.say(place, NOTHING_RUNS);
-        };
-        let (id, dir) = (id.clone(), session.dir.clone());
-        if !self.reaches(from.guest.as_deref(), place, &dir) {
+        let Some((id, session)) = self.running_session(from, replied) else {
             return;
-        }
-        let session = &self.sessions[&id];
-        let Some(turn) = &session.turn else {
-            return self.say(place, NOTHING_RUNS);
         };
-        if turn.stopping.is_some() {
+        let id = id.clone();
+        if session
+            .turn
+            .as_ref()
+            .is_some_and(|turn| turn.stopping.is_some())
+        {
             return;
         }
         let Some(path) = session
