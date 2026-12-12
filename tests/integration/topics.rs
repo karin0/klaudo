@@ -1312,7 +1312,8 @@ fn a_running_turn_goes_on_where_resume_summons_it() {
 
 /// `/rewind` copies an exited session's conversation up to the end of the turn the
 /// message it replies to belongs to, or else of its latest compaction, into a session of
-/// its own, whose head quotes the first prompt left out and a reply resumes the copy from.
+/// its own, whose head quotes the first prompt left out as its sender wrote it, and a
+/// reply resumes the copy from.
 #[test]
 fn a_rewound_copy_resumes_from_the_end_of_a_turn() {
     let (temporary, calls, chat) = prepare("rewind");
@@ -1320,16 +1321,23 @@ fn a_rewound_copy_resumes_from_the_end_of_a_turn() {
     let daemon = daemon(root);
     let id = "0123456789abcdef";
     let transcript = root.join(format!("{id}.jsonl"));
-    let said = |uuid: &str, prompt: &str| {
+    let typed = |uuid: &str, prompt: &str, content: String| {
         json!({"type": "user", "uuid": uuid, "promptId": prompt, "sessionId": id,
-            "message": {"content": format!("{uuid} *said*")}})
+            "message": {"content": content}})
     };
+    let said = |uuid: &str, prompt: &str| typed(uuid, prompt, format!("{uuid} *said*"));
     let lines = [
         said("u1", "p1aaaaaa-1"),
         json!({"type": "system", "subtype": "compact_boundary", "uuid": "b", "sessionId": id}),
         said("summary", "c"),
         said("u2", "p2aaaaaa-2"),
-        said("u3", "p3aaaaaa-3"),
+        typed(
+            "u3",
+            "p3aaaaaa-3",
+            "<system-reminder>\nA guest sent the prompt below.\n</system-reminder>\n\
+             <guest>\nu3 *said*\n</guest>"
+                .to_owned(),
+        ),
     ];
     let text: String = lines.iter().map(|line| line.to_string() + "\n").collect();
     std::fs::write(&transcript, text).expect("the transcript");

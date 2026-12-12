@@ -5,7 +5,7 @@ use kuriero::Message;
 use crate::hook;
 use crate::telegram::{Admitted, Sound};
 
-use super::chat::{NEW, NOTHING_RAN, turn, unseen};
+use super::chat::{NEW, NOTHING_RAN, turn, unreminded, unseen};
 use super::render::code;
 use super::{Known, Last, Machine, Trail, transcript};
 
@@ -77,7 +77,7 @@ impl Machine {
         let body = format!(
             "rewound {}, leaving out\n\n{}",
             code(&hook::address(&id, None)),
-            hook::quote(&rewound.prompt),
+            hook::quote(unreminded(&rewound.prompt)),
         );
         let post = hook::compose(&hook::Head::new(&dir, &rewound.id, None), "", "", &body);
         let message = self.telegram.post(place, &post, Sound::Silent, Some(asked));
