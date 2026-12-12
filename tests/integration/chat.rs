@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use crate::common::{
-    GROUP, OWNER, STRANGER, collect, daemon, drained, hook, now, prepare, project, seed_state,
-    started, terminal, wait_for,
+    GROUP, OWNER, STRANGER, collect, daemon, drained, from_session, hook, now, prepare, project,
+    seed_state, started, terminal, wait_for,
 };
 
 mod guests;
@@ -82,6 +82,49 @@ fn a_message_replying_to_nothing_goes_to_the_most_recent_session_in_its_chat() {
         answers,
         [(Some(GROUP), "`01234567`"), (Some(OWNER), "`89abcdef`")],
         "only the owner's messages are answered, each by a session of its own chat"
+    );
+    drop(daemon);
+}
+
+/// A directory and its sessions are reached from the chat it belongs to alone, whoever
+/// writes from another.
+#[test]
+fn a_session_is_reached_from_the_chat_of_its_directory_alone() {
+    let (temporary, calls, chat) = prepare("other-chat");
+    let root = temporary.path();
+    let daemon = daemon(root);
+    // No group lists the throwaway root, so its session is the private chat's.
+    for (session, cwd) in [
+        ("0123456789abcdef", project(root).as_path()),
+        ("89abcdef01234567", root),
+    ] {
+        hook(
+            root,
+            &json!({"hook_event_name": "SessionStart", "session_id": session, "cwd": cwd}),
+        );
+    }
+    chat.replies(OWNER, OWNER, "carry on", &from_session("01234567"));
+    chat.replies(GROUP, OWNER, "carry on", &from_session("89abcdef"));
+    chat.says(GROUP, OWNER, &format!("/new {}", root.display()));
+
+    let made = collect(&calls, |call| call.label.starts_with("sendRichMessage"));
+    let answers: Vec<_> = made
+        .iter()
+        .map(|call| (call.chat, call.markdown.replace('\\', "")))
+        .collect();
+    let refused = |chat: i64, dir: &std::path::Path| {
+        (
+            Some(chat),
+            format!("`{}` belongs to another chat", dir.display()),
+        )
+    };
+    assert_eq!(
+        answers,
+        [
+            refused(OWNER, &project(root)),
+            refused(GROUP, root),
+            refused(GROUP, root),
+        ]
     );
     drop(daemon);
 }

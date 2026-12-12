@@ -43,7 +43,7 @@ impl Machine {
         } else {
             return self.say(place, &format!("{} is not a directory", code(argument)));
         };
-        if !self.reaches(from.guest.as_ref(), place, &held) {
+        if !self.reaches(place, &held) {
             return;
         }
         let Some(links) = Links::new(self.app, id, None) else {

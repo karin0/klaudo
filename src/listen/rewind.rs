@@ -51,7 +51,7 @@ impl Machine {
         let Some((id, dir, path, entrypoint)) = found else {
             return self.say(place, &unseen(&address));
         };
-        if !self.reaches(from.guest.as_ref(), place, &dir) {
+        if !self.reaches(place, &dir) {
             return;
         }
         let Some(path) = path else {

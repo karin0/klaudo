@@ -65,12 +65,12 @@ id = -1002
 projects = ["/srv/a/c"]
 ```
 
-Only `user` is required. The turns of a project no group lists go to the private chat,
-and a directory belongs to the group listing the deepest project that holds it. A change
-applies after a restart. A message Klaŭdo ignores is logged with its chat's and sender's
-ids, so `journalctl --user -u klaudo` shows what to write here. `RUST_LOG` in the
-daemon's environment filters the log, such as `info,kuriero=trace` to log every polled
-update.
+Only `user` is required. A directory belongs to the group listing the deepest project
+that holds it, or to the private chat when no group lists one, and its sessions post and
+are reached in that chat alone. A change applies after a restart. A message Klaŭdo
+ignores is logged with its chat's and sender's ids, so `journalctl --user -u klaudo`
+shows what to write here. `RUST_LOG` in the daemon's environment filters the log, such as
+`info,kuriero=trace` to log every polled update.
 
 Whoever can type into a terminal can do as much as its shell, so who the `guests` of a
 group are and which `projects` it lists is the boundary of what a guest can do.

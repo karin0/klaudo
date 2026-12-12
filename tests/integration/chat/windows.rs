@@ -21,7 +21,7 @@ fn a_reply_to_a_new_anchor_closes_its_reply_box() {
     let dir = project(root).display().to_string();
 
     chat.replies(
-        OWNER,
+        GROUP,
         OWNER,
         "hello",
         &json!({"rich_message": {"blocks": [
@@ -33,7 +33,7 @@ fn a_reply_to_a_new_anchor_closes_its_reply_box() {
         call.body["reply_markup"]["remove_keyboard"] == json!(true)
     });
     let removal = made.last().expect("the removal");
-    assert_eq!(removal.chat, Some(OWNER));
+    assert_eq!(removal.chat, Some(GROUP));
     assert_eq!(
         removal.markdown.replace('\\', ""),
         format!("opening a conversation in `{dir}`")
@@ -840,7 +840,7 @@ fn a_window_just_typed_into_is_not_closed_for_idling() {
     let log = root.join("tmux.log");
     let daemon = daemon(root);
     chat.replies(
-        OWNER,
+        GROUP,
         OWNER,
         "carry on",
         &json!({"rich_message": {"blocks": [

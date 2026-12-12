@@ -170,19 +170,21 @@ fn a_guest_is_given_the_rules_once_a_compaction() {
     let _ = session.wait();
 }
 
-/// A guest reaches the sessions of the projects of the groups that list them alone,
-/// however a message names the session or the directory, and never a terminal. A group
-/// that does not list them ignores them.
+/// A guest reaches in a group the sessions of its own projects alone, even those of
+/// another group that lists them, however a message names the session or the
+/// directory, and never a terminal. A group that does not list them ignores them.
 #[test]
 fn a_guest_is_refused_the_projects_outside_the_group() {
     let (temporary, calls, chat) = prepare("guest-refused");
     let root = temporary.path();
+    let third_group = OTHER_GROUP - 1;
     // The other group's project holds the group's, which stays the group's own.
     configure(
         root,
         &json!({"chats": [
             {"id": GROUP, "projects": [project(root)], "guests": [GUEST]},
-            {"id": OTHER_GROUP, "projects": [root]},
+            {"id": OTHER_GROUP, "projects": [root], "guests": [GUEST]},
+            {"id": third_group, "projects": ["/elsewhere"]},
         ]}),
     );
     let (session, pid) = terminal(root);
@@ -213,7 +215,7 @@ fn a_guest_is_refused_the_projects_outside_the_group() {
     );
     chat.replies(GROUP, GUEST, "/attach", &from_session("01234567"));
     chat.replies(GROUP, GUEST, "/issues", &from_session("01234567"));
-    chat.says(OTHER_GROUP, GUEST, &format!("/new {}", root.display()));
+    chat.says(third_group, GUEST, "/new /elsewhere");
     chat.says(GROUP, GUEST, &format!("/new {}", project(root).display()));
     let made = collect(&calls, |call| {
         call.body["reply_markup"]["force_reply"] == true
@@ -223,7 +225,10 @@ fn a_guest_is_refused_the_projects_outside_the_group() {
         .filter(|call| call.label.starts_with("sendRichMessage"))
         .map(|call| (call.chat, call.markdown.replace('\\', "")))
         .collect();
-    let refused = (Some(GROUP), "that project is not open to guests".to_owned());
+    let refused = (
+        Some(GROUP),
+        format!("`{}` belongs to another chat", root.display()),
+    );
     assert_eq!(
         said,
         [

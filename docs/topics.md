@@ -17,9 +17,8 @@ with no session standing in a topic, opens a topic named after the project's dir
 which the project's later sessions inherit. A session that stood outside every topic of
 its project's chat, or in another chat, moves the same way when the terminal or the
 Agent SDK resumes it, so a session resumed for every turn leaves the place it held
-before the chat was split. A running session standing in another chat than its project's
-moves when the daemon starts, since that is when a change to the config moves its
-project to another group.
+before the chat was split. A running session that a change to the config left in another
+chat than its project's moves when the daemon starts.
 
 `/split` opens a topic for the session a message would reach, named after its latest
 prompt, and moves the session there the way `/resume` does. Claude Code's `/branch`
@@ -29,12 +28,11 @@ answers `/branch` with a link to that topic. Elsewhere it answers with the branc
 which the next reply reaches. `/branch @<directory> [name]` makes the branch in a
 directory read as `/new` reads one, under the name. Claude Code's `/branch` takes no
 directory, so the daemon opens a window there running `claude --resume --fork-session`,
-and the session it branched from goes on in its own terminal. A directory whose sessions
-go to another chat is refused, since that chat would show the conversation to whoever
-reads it. A branch made in the terminal stays in the topic of the session it branched
-from. A session in a topic opened for it still counts toward the topic it left, so a new
-session of its project goes there, and each topic keeps one conversation. In a group,
-Telegram lets the bot open a topic only with the `can_manage_topics` right.
+and the session it branched from goes on in its own terminal. A branch made in the
+terminal stays in the topic of the session it branched from. A session in a topic opened
+for it still counts toward the topic it left, so a new session of its project goes there,
+and each topic keeps one conversation. In a group, Telegram lets the bot open a topic
+only with the `can_manage_topics` right.
 
 `/resume` goes straight to the sessions of the project the message would reach, with a
 button back to the menu of projects, which it offers first when the message reaches no

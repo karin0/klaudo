@@ -1233,7 +1233,7 @@ impl Machine {
             self.say(place, NOTHING_RUNS);
             return None;
         };
-        if !self.reaches(from.guest.as_ref(), place, &session.dir) {
+        if !self.reaches(place, &session.dir) {
             return None;
         }
         if session.turn.is_none() {

@@ -913,27 +913,30 @@ impl Machine {
         })
     }
 
-    /// Whether the session's home lies outside every topic of a chat split into topics,
-    /// where no new session of its project starts.
+    /// Whether the session's home lies where no new session of its project starts:
+    /// outside every topic of a chat split into topics, or in another chat than its
+    /// project's.
     fn strays(&self, session: &Session) -> bool {
         let home = session.home(&self.telegram);
-        home.topic.is_none() && self.topical.contains(&home.chat)
+        (home.topic.is_none() && self.topical.contains(&home.chat)) || self.exiled(session)
     }
 
-    /// Moves each running session left in a chat other than its project's to where a new
-    /// session of its project starts, since the chat a project posts in can change
-    /// between two runs of the daemon.
+    /// Whether the session last stood in another chat than its project's, which only a
+    /// change to the config between two runs of the daemon leaves it in.
+    fn exiled(&self, session: &Session) -> bool {
+        session
+            .trail
+            .last
+            .is_some_and(|last| last.place.chat != self.telegram.chat(&session.dir))
+    }
+
+    /// Moves each running session left in another chat than its project's to where a
+    /// new session of its project starts.
     fn rehome(&mut self) {
         let moved: Vec<String> = self
             .sessions
             .iter()
-            .filter(|(_, session)| {
-                session
-                    .trail
-                    .last
-                    .is_some_and(|last| last.place.chat != self.telegram.chat(&session.dir))
-                    && self.strays(session)
-            })
+            .filter(|(_, session)| self.exiled(session))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &moved {

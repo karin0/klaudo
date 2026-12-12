@@ -988,14 +988,14 @@ fn a_branch_sent_outside_every_topic_answers_with_its_head() {
     let (temporary, calls, chat) = prepare("branch-headed");
     let root = temporary.path();
     let (session, pid) = terminal(root);
-    branching_in(root, pid, &json!({"chat": OWNER, "topic": null}));
+    branching_in(root, pid, &json!({"chat": GROUP, "topic": null}));
     let daemon = daemon(root);
 
     let head = json!({"rich_message": {"blocks": [{"type": "paragraph", "text": [
         {"type": "bold", "text": "project"}, " ", {"type": "code", "text": "01234567"},
     ]}]}});
     typed(root, &["/branch"], |text| {
-        chat.replies(OWNER, OWNER, text, &head);
+        chat.replies(GROUP, OWNER, text, &head);
     });
     let branch = "fedcba9876543210";
     branched_in_pane(root, branch);
@@ -1009,7 +1009,7 @@ fn a_branch_sent_outside_every_topic_answers_with_its_head() {
         "{}",
         receipt.markdown
     );
-    assert_eq!(receipt.body["chat_id"], json!(OWNER));
+    assert_eq!(receipt.body["chat_id"], json!(GROUP));
     assert_eq!(receipt.reply, replying_to(9000));
     drop(daemon);
     let mut session = session;

@@ -23,6 +23,10 @@ fn diff_links_the_unpushed_changes_of_a_directory() {
     let project = project(root);
     let other = root.join("other");
     std::fs::create_dir(&other).expect("another repository");
+    configure(
+        root,
+        &json!({"chats": [{"id": GROUP, "projects": [&project, &other], "guests": [GUEST]}]}),
+    );
     let git = |dir: &Path, args: &[&str]| {
         let output = Command::new("git")
             .arg("-C")

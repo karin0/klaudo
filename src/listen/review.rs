@@ -1010,6 +1010,16 @@ impl Machine {
         }
     }
 
+    /// Whether the visitor, a `guest` when named, may see `path`. The page is opened
+    /// outside every chat, so a guest sees what lies in the projects of their groups.
+    fn admits(&self, guest: Option<&Guest>, path: &Path) -> Result<(), String> {
+        if guest.is_none_or(|guest| self.telegram.admits(guest.id, path)) {
+            Ok(())
+        } else {
+            Err("that project is not open to guests".to_owned())
+        }
+    }
+
     /// The directory of the session the page was opened on, once the visitor may see it:
     /// a guest only what lies in the projects of their groups.
     fn visited(&self, visit: &Visit) -> Result<PathBuf, String> {

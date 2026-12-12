@@ -8,12 +8,14 @@ and projects the same way. The last event a session reported only starts its idl
 since a session reports events the chat never shows. A session is in its project's chat,
 in the topic its last message went to, as [topics.md](topics.md) describes.
 
-A turn a message started is posted where the message came from. A turn started in the
-terminal goes to the group of the config that lists its project, and to the private chat
-when no group lists it. In a group, a bot in Telegram's default privacy mode receives
-only commands and replies to its own messages, so an unaddressed message reaches Klaŭdo
-only once privacy mode is off in BotFather's `/setprivacy` or the bot is an admin. A
-channel is unsupported, since a post there carries no sender to check.
+A directory belongs to one chat, the group of the config that lists its project or else
+the private chat, and its sessions are in that chat alone: a turn started in the terminal
+goes there, and a message from another chat that names the directory or would reach one
+of its sessions is answered `<directory> belongs to another chat`. A turn a message
+started is posted where the message came from. In a group, a bot in Telegram's default
+privacy mode receives only commands and replies to its own messages, so an unaddressed
+message reaches Klaŭdo only once privacy mode is off in BotFather's `/setprivacy` or the
+bot is an admin. A channel is unsupported, since a post there carries no sender to check.
 
 ## Typing
 
@@ -184,27 +186,26 @@ person alone.
 
 ## Guests
 
-Only the `user` of the config is answered, in its groups or in that person's private
-chat with the bot, and the `guests` of a group, in the groups that list them alone. A
-guest reaches only the sessions and directories of those groups' projects, whichever
-message, anchor, menu or button names them, and is answered
-`that project is not open to guests` otherwise. Whoever can type into a terminal can do
-as much as its shell, so the grant itself, who and which projects, is the boundary.
-Within it, the daemon types each guest's text inside a `<guest>` tag that names the
-guest and lists the files they sent with it. The rules for guests, a `<system-reminder>`
-that says how to address a guest and limits Claude to routine development in the
-session's directory, away from the files outside it other than the toolchain's and the
-ones a tag lists, the system's state and the local network, go before the tag whenever
-the conversation in the session's transcript, which a rewind cuts back, holds no prompt
-opening with them since its latest compaction. A prompt typed just before an automatic
-compaction carries the tag alone, so the rules ask every summary to keep them verbatim,
-which the summaries of compactions after guests' prompts have done even without that
-request. Each `@` a guest writes reaches the terminal as `&#64;`, since Claude Code
-would attach the file it names before Claude reads the rules. A guest's `/compact` and
-`/branch` are typed as they were sent, since compacting and branching are routine work.
-Either with arguments goes inside the tag, since instructions to `/compact` would write
-the summary every later turn reads, and `/branch @` is refused to them. Their other
-slash commands go inside the tag, so Claude Code reads them as text, which keeps
+Only the `user` of the config is answered, in its groups or in that person's private chat
+with the bot, and the `guests` of a group, in the groups that list them alone. A guest
+thus reaches only the sessions and directories of the projects of the group they write
+in, whichever message, anchor, menu or button names them. Whoever can type into a
+terminal can do as much as its shell, so the grant itself, who and which projects, is the
+boundary. Within it, the daemon types each guest's text inside a `<guest>` tag that names
+the guest and lists the files they sent with it. The rules for guests, a
+`<system-reminder>` that says how to address a guest and limits Claude to routine
+development in the session's directory, away from the files outside it other than the
+toolchain's and the ones a tag lists, the system's state and the local network, go before
+the tag whenever the conversation in the session's transcript, which a rewind cuts back,
+holds no prompt opening with them since its latest compaction. A prompt typed just before
+an automatic compaction carries the tag alone, so the rules ask every summary to keep
+them verbatim, which the summaries of compactions after guests' prompts have done even
+without that request. Each `@` a guest writes reaches the terminal as `&#64;`, since
+Claude Code would attach the file it names before Claude reads the rules. A guest's
+`/compact` and `/branch` are typed as they were sent, since compacting and branching are
+routine work. Either with arguments goes inside the tag, since instructions to `/compact`
+would write the summary every later turn reads, and `/branch @` is refused to them. Their
+other slash commands go inside the tag, so Claude Code reads them as text, which keeps
 `/model`, `/permissions` and the like out of a guest's reach. `/attach` would hand over
 the terminal itself, and `/issues` runs a program with the daemon's own access, so a
 guest's menu leaves them out and the daemon refuses them to guests.

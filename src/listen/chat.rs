@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use kuriero::{CallbackQuery, Entity, Message, RichText, User};
 
 use crate::hook;
-use crate::telegram::{Admitted, Guest, Place, Sound};
+use crate::telegram::{Admitted, Place, Sound};
 use crate::tmux::{self, Pane, Start};
 
 use super::render::code;
@@ -96,9 +96,6 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
 
 /// What a message reaching no session is answered with.
 pub(super) const NOTHING_RAN: &str = "no session has run here; `/new <directory>` opens one";
-
-/// What a guest reaching a session outside the projects of their groups is answered with.
-const CLOSED: &str = "that project is not open to guests";
 
 /// What a message to a session waiting on a dialog is answered with.
 pub(super) const IN_DIALOG: &str = "that conversation waits on a dialog in its terminal, which the \
@@ -290,10 +287,10 @@ impl Machine {
         match addressee {
             Ok(Some(address)) if address == NEW => match replied.and_then(body) {
                 // Anyone in the chat can write a message shaped like an anchor, and a
-                // `..` in its directory would pass the check of a guest's projects.
+                // `..` in its directory would pass the check of the chat's projects.
                 Some(body) => match expand(&body) {
                     Some(cwd) => {
-                        if self.reaches(ask.guest.as_ref(), place, &cwd) {
+                        if self.reaches(place, &cwd) {
                             let opening =
                                 format!("opening a conversation in {}", code(&tilde(&cwd)));
                             match self.open(cwd, Start::New, Awaiting::Prompt(ask)) {
@@ -407,20 +404,22 @@ impl Machine {
         admitted
     }
 
-    /// Whether the sender, a `guest` when named, may reach the sessions in `dir`, which
-    /// a guest who may not is answered in `place`.
-    pub(super) fn reaches(&self, guest: Option<&Guest>, place: Place, dir: &Path) -> bool {
-        self.admits(guest, dir)
+    /// Whether a message in `place` may reach the sessions in `dir`, which one that may
+    /// not is answered with.
+    pub(super) fn reaches(&self, place: Place, dir: &Path) -> bool {
+        self.holds(place, dir)
             .inspect_err(|error| self.say(place, error))
             .is_ok()
     }
 
-    /// Whether the sender, a `guest` when named, may reach the sessions in `dir`.
-    pub(super) fn admits(&self, guest: Option<&Guest>, dir: &Path) -> Result<(), String> {
-        if guest.is_none_or(|guest| self.telegram.admits(guest.id, dir)) {
+    /// Whether `dir` belongs to the chat of `place`, the one place its sessions live in.
+    /// A guest is answered only in a group that lists them, so a project of that group is
+    /// open to them.
+    pub(super) fn holds(&self, place: Place, dir: &Path) -> Result<(), String> {
+        if self.telegram.chat(dir) == place.chat {
             Ok(())
         } else {
-            Err(CLOSED.to_owned())
+            Err(format!("{} belongs to another chat", code(&tilde(dir))))
         }
     }
 
@@ -583,7 +582,7 @@ impl Machine {
             self.say(place, &format!("{} is not a directory", code(label)));
             return None;
         };
-        if !self.reaches(from.guest.as_ref(), place, &dir) {
+        if !self.reaches(place, &dir) {
             return None;
         }
         let now = now_millis();
@@ -625,7 +624,7 @@ impl Machine {
             );
             return None;
         };
-        if !self.reaches(from.guest.as_ref(), place, dir) {
+        if !self.reaches(place, dir) {
             return None;
         }
         let last = trail
@@ -657,7 +656,7 @@ impl Machine {
         else {
             return self.say(place, NOTHING_RAN);
         };
-        if !self.reaches(from.guest.as_ref(), place, dir) {
+        if !self.reaches(place, dir) {
             return;
         }
         let (id, name) = (id.to_owned(), trail.prompt.clone());
@@ -689,11 +688,8 @@ impl Machine {
         else {
             return self.say(place, &format!("{} is not a directory", code(directory)));
         };
-        // A branch carries its conversation into the chat of its directory, where a guest
-        // may read it.
-        if self.telegram.chat(&dir) != place.chat {
-            let said = format!("{} belongs to another chat", code(&tilde(&dir)));
-            return self.say(place, &said);
+        if !self.reaches(place, &dir) {
+            return;
         }
         let address = match self.addressee(place, replied) {
             Ok(address) => address.filter(|address| address != NEW),
@@ -929,7 +925,7 @@ impl Machine {
             self.say(place, &format!("{} is not a directory", code(argument)));
             return None;
         };
-        if !self.reaches(from.guest.as_ref(), place, &cwd) {
+        if !self.reaches(place, &cwd) {
             return None;
         }
         let head = hook::Head::new(&cwd, NEW, None);
@@ -1032,14 +1028,14 @@ impl Machine {
                 .position(|ended| ended.id.starts_with(address))
                 .ok_or_else(|| unseen(address))?;
             let (dir, id) = (self.ended[index].dir.clone(), self.ended[index].id.clone());
-            self.admits(ask.guest.as_ref(), &dir)?;
+            self.holds(ask.place, &dir)?;
             self.open(dir, Start::Resume(id), Awaiting::Prompt(ask))?;
             self.ended[index].trail.last = typed;
             self.save_ended();
             return Ok(());
         };
         let (id, dir, transcript) = (id.clone(), session.dir.clone(), session.transcript_path());
-        self.admits(ask.guest.as_ref(), &dir)?;
+        self.holds(ask.place, &dir)?;
         if session.pane.is_none() {
             self.windowable(&id)?;
             self.confirm(&id, &ask);
@@ -1118,7 +1114,7 @@ impl Machine {
         else {
             return self.say(place, &unseen(id));
         };
-        if !self.reaches(from.guest.as_ref(), place, &dir) {
+        if !self.reaches(place, &dir) {
             return;
         }
         let ask = Ask {
