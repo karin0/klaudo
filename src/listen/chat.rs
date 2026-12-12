@@ -11,8 +11,10 @@ use crate::telegram::{Admitted, Place, Sound};
 use crate::tmux::{self, Pane, Start};
 
 use super::render::code;
-use super::turn::{Ask, Thread, take_typed};
-use super::{Awaiting, Last, Machine, Opening, Own, STALL, Session, Trail, now_millis};
+use super::turn::{Ask, Stall, Thread, take_typed};
+use super::{
+    Awaiting, ENTER_AGAIN, Last, Machine, Opening, Own, STALL, Session, Trail, now_millis,
+};
 use super::{attach, issues, transcript};
 
 /// What a message from the chat addresses when it opens a conversation rather than
@@ -1066,7 +1068,7 @@ impl Machine {
         // Claude Code runs text starting with `!` as a shell command, and reports no
         // prompt for the turn that follows it.
         let reported = prompt && !ask.text.starts_with('!');
-        ask.stalls = reported.then(|| Instant::now() + STALL);
+        ask.stalls = reported.then(|| Stall::Enter(Instant::now() + ENTER_AGAIN));
         let session = self.sessions.get_mut(&id).expect("the session just found");
         session.asked.push_back(ask);
         session.idle_since = now_millis();

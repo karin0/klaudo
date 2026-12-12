@@ -104,6 +104,11 @@ impl Pane {
         run(self.tmux().args(["send-keys", "-t", &self.id, "Enter"]))
     }
 
+    /// Enter submits what the input box holds.
+    pub fn enter(&self) -> Result<(), String> {
+        self.press("Enter")
+    }
+
     /// Escape interrupts the turn a session is running.
     pub fn interrupt(&self) -> Result<(), String> {
         self.press("Escape")
@@ -144,6 +149,14 @@ impl Pane {
         run(self
             .tmux()
             .args(["paste-buffer", "-b", BUFFER, "-t", &self.id, "-p", "-d"]))
+    }
+
+    /// Whether the input box holds `text` and nothing else.
+    pub fn drafts(&self, text: &str) -> bool {
+        self.tmux()
+            .args(["capture-pane", "-p", "-t", &self.id])
+            .output()
+            .is_ok_and(|output| drafted(&String::from_utf8_lossy(&output.stdout), text))
     }
 
     /// The last lines of text the pane is showing, for reporting a session that stopped
@@ -231,6 +244,30 @@ pub fn open(cwd: &Path, start: &Start, config: Option<&Path>) -> Result<Pane, St
     }
 }
 
+/// Whether the input box on `screen` holds `text` and nothing else. Claude Code draws the
+/// box from a line opening with `❯` to the rule under it, and the same mark before each
+/// prompt the screen shows above it, so the box opens at the last line holding one. The
+/// box wraps lines, indents the ones after its first and leaves out blank ones, so only
+/// the characters other than whitespace are compared.
+fn drafted(screen: &str, text: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some(start) = lines.iter().rposition(|line| line.starts_with('❯')) else {
+        return false;
+    };
+    let shown: String = lines[start..]
+        .iter()
+        .take_while(|line| !line.starts_with('─'))
+        .flat_map(|line| line.chars())
+        .skip(1)
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    !shown.is_empty()
+        && text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .eq(shown.chars())
+}
+
 fn pieces(text: &str) -> Vec<&str> {
     let mut pieces = Vec::new();
     let (mut start, mut newlines, mut units) = (0, 0, 0);
@@ -315,6 +352,25 @@ mod tests {
         assert_eq!(pts(encode(136, 300)).as_deref(), Some("/dev/pts/300"));
         // The first virtual console.
         assert_eq!(pts(encode(4, 1)), None);
+    }
+
+    #[test]
+    fn the_input_box_holds_the_text_alone() {
+        let screen = |box_lines: &str| {
+            format!("❯ fix the build\n● Fixed.\n────\n{box_lines}\n────\n  ⏵⏵ bypass\n")
+        };
+        let text = "fix the build\n\nand the tests";
+        assert!(drafted(
+            &screen("❯ fix the\n  build\n  and the tests"),
+            text
+        ));
+        assert!(!drafted(&screen("❯\u{a0}"), text), "an empty box");
+        assert!(!drafted(&screen("❯ f"), text), "a draft of the start");
+        assert!(!drafted(
+            &screen("❯ a draftfix the build\n  and the tests"),
+            text
+        ));
+        assert!(!drafted("● Fixed.\n", text), "no box");
     }
 
     #[test]

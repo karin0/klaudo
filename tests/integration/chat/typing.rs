@@ -136,7 +136,8 @@ fn a_shell_command_is_moved_into_the_background_from_the_chat() {
 
 /// Text typed as a prompt that Claude Code has not reported within 5 seconds, as when it
 /// went in behind a draft in the input box, is answered once with the terminal's screen
-/// and a button that attaches to it. A prompt reported in time is answered with neither,
+/// and a button that attaches to it, with no Enter pressed again into a box opening with
+/// the draft. A prompt reported in time is answered with neither,
 /// and so is a shell command, which Claude Code never reports.
 #[test]
 fn a_prompt_claude_code_never_reports_shows_the_terminal() {
@@ -185,6 +186,43 @@ fn a_prompt_claude_code_never_reports_shows_the_terminal() {
         shown.body["reply_markup"],
         json!({"inline_keyboard": [[{"text": "Attach", "callback_data": "attach %1"}]]})
     );
+    let log = std::fs::read_to_string(root.join("tmux.log")).expect("the tmux log");
+    let entered = log
+        .lines()
+        .filter(|line| *line == "send-keys -t %1 Enter")
+        .count();
+    assert_eq!(
+        entered, 3,
+        "a box opening with other text has Enter pressed again: {log}"
+    );
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
+/// Text Claude Code leaves in the input box past the Enter after it has Enter pressed
+/// again, once, and the chat is shown the terminal if that leaves it unreported too.
+#[test]
+fn a_prompt_left_in_the_input_box_is_entered_again() {
+    let (temporary, calls, chat) = prepare("left");
+    let root = temporary.path();
+    std::fs::write(root.join("screen"), "❯ earlier\nanswer\n❯ left behind\n").expect("the screen");
+    let daemon = daemon(root);
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").expect("the transcript");
+    let mut session = talking(root, &transcript, &[]);
+    let made = collect(&calls, |call| call.markdown.contains('✻'));
+    let place = made.last().expect("the message showing the turn").chat;
+    let place = place.expect("the chat");
+
+    chat.says(place, OWNER, "left behind");
+    collect(&calls, |call| call.markdown.contains("not reported"));
+    let log = std::fs::read_to_string(root.join("tmux.log")).expect("the tmux log");
+    let entered = log
+        .lines()
+        .filter(|line| *line == "send-keys -t %1 Enter")
+        .count();
+    assert_eq!(entered, 2, "{log}");
     let _ = session.kill();
     let _ = session.wait();
     drop(daemon);

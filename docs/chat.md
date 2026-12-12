@@ -29,10 +29,13 @@ under that part, written as a markdown quote, so the session sees which words th
 answers, while a slash command is typed alone, since it would not run under a quote. A
 message whose text reached an input box gets a 👾 reaction once Claude Code reports the
 prompt. Text typed into an input box that holds a draft goes in behind it, and Claude
-Code submits the two as one prompt, or nothing when they read as an unknown command, and
-the text has been seen left unsubmitted too. So a message whose text Claude Code has not
-reported as a prompt 5 seconds after it was typed is answered with the end of the
-terminal's screen and a button that does what `/attach` does. Claude Code runs text
+Code submits the two as one prompt, or nothing when they read as an unknown command.
+Claude Code also leaves the text in the box past its Enter once in a while, which no
+delay before the Enter was measured to prevent, so text it has not reported a second
+after it was typed has Enter pressed again while the box holds it alone. A message
+whose text Claude Code has not reported as a prompt 5 seconds after it was typed is
+answered with the end of the terminal's screen and a button that does what `/attach`
+does. Claude Code runs text
 starting with `!` as a shell command and starts a turn without reporting a prompt, so
 such a message waits for no report and gets no reaction.
 

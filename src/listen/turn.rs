@@ -253,9 +253,27 @@ pub(super) struct Ask {
     pub(super) message: i64,
     /// The name of the guest who sent the text, which is `None` for the user.
     pub(super) guest: Option<String>,
-    /// When the chat is shown the terminal, unless Claude Code has reported the text as a
-    /// prompt by then. Only text typed as a prompt has one.
-    pub(super) stalls: Option<Instant>,
+    /// What the daemon does next unless Claude Code has reported the text as a prompt by
+    /// then. Only text typed as a prompt has one.
+    pub(super) stalls: Option<Stall>,
+}
+
+/// A step the daemon takes for text typed as a prompt that Claude Code has yet to report,
+/// and when.
+#[derive(Clone, Copy)]
+pub(super) enum Stall {
+    /// Press Enter again if the input box still holds the text.
+    Enter(Instant),
+    /// Show the chat the terminal.
+    Show(Instant),
+}
+
+impl Stall {
+    pub(super) fn at(self) -> Instant {
+        match self {
+            Self::Enter(at) | Self::Show(at) => at,
+        }
+    }
 }
 
 impl Ask {

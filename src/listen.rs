@@ -41,7 +41,7 @@ use program::Program;
 use render::{code, took};
 use transcript::Transcript;
 pub use transcript::transcribed;
-use turn::{Ask, Closing, POLL, Thread, Turn};
+use turn::{Ask, Closing, POLL, Stall, Thread, Turn};
 use usage::{Limits, Status, Window};
 
 /// How long a session killed mid-turn keeps its message showing the turn as running.
@@ -51,9 +51,13 @@ const SWEEP: Duration = Duration::from_secs(5);
 /// How long a window the daemon opened may go without its session starting, or text
 /// typed as a prompt without Claude Code reporting it, before the chat is shown the
 /// terminal's screen. That may be a dialog only a terminal can answer, or the text left
-/// in the input box. Claude Code is ready for input, and reports a prompt, within a
-/// second.
+/// in the input box. Claude Code is ready for input within a second.
 const STALL: Duration = Duration::from_secs(5);
+/// How long text typed as a prompt may go without Claude Code reporting it before Enter
+/// is pressed again, if the input box still holds the text. Claude Code once in a while
+/// leaves a paste in the box past the Enter after it, for no cause found, while it
+/// reports a prompt within a tenth of a second otherwise, in a long conversation too.
+const ENTER_AGAIN: Duration = Duration::from_secs(1);
 /// How many hours a session in a window the daemon opened goes unheard from between
 /// turns before the window is closed, which frees its memory and leaves a reply to resume
 /// it, unless `IDLE_HOURS` says otherwise. A background subagent reports nothing until it
@@ -964,7 +968,8 @@ impl Machine {
             .chain(
                 self.sessions
                     .values()
-                    .flat_map(|session| session.asked.iter().filter_map(|ask| ask.stalls)),
+                    .flat_map(|session| session.asked.iter().filter_map(|ask| ask.stalls))
+                    .map(Stall::at),
             )
             .min()
     }
@@ -1014,7 +1019,8 @@ impl Machine {
 
     /// Shows the chat the screen of each window whose session is late to start, and of
     /// each session late to report text typed as a prompt, once, with a button that
-    /// attaches to it where `ATTACH_COMMAND` is set.
+    /// attaches to it where `ATTACH_COMMAND` is set. Enter is pressed again first for text
+    /// still in the input box, which a dialog would take as its default choice instead.
     fn stalled(&mut self) {
         let now = Instant::now();
         for opening in &mut self.opening {
@@ -1035,16 +1041,31 @@ impl Machine {
                 &attach::button(&self.attach, &opening.pane),
             );
         }
-        for session in self.sessions.values_mut() {
+        for (id, session) in &mut self.sessions {
+            let dialog = session.turn.as_ref().is_some_and(|turn| turn.dialog);
             for ask in &mut session.asked {
-                if ask.stalls.is_none_or(|at| at > now) {
+                let Some(stall) = ask.stalls.filter(|stall| stall.at() <= now) else {
                     continue;
-                }
+                };
                 ask.stalls = None;
                 // The session may have been resumed outside tmux since it was typed into.
                 let Some(pane) = &session.pane else {
                     continue;
                 };
+                if let Stall::Enter(at) = stall {
+                    ask.stalls = Some(Stall::Show(at + STALL.saturating_sub(ENTER_AGAIN)));
+                    if !dialog && pane.drafts(&ask.text) {
+                        match pane.enter() {
+                            Ok(()) => log::info!(
+                                "{id}: Enter pressed again for message {} of {} characters",
+                                ask.message,
+                                ask.text.chars().count()
+                            ),
+                            Err(error) => log::warn!("{id}: tmux: {error}"),
+                        }
+                    }
+                    continue;
+                }
                 let text = format!(
                     "Claude Code has not reported this as a prompt within {}s{}",
                     STALL.as_secs(),
