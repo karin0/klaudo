@@ -21,9 +21,8 @@ fn a_message_replying_to_nothing_goes_to_the_most_recent_session_in_its_chat() {
     let daemon = daemon(root);
 
     // The later session sorts first, so what answers is the most recent one rather than
-    // the first one the daemon happens to hold. The throwaway root is outside
-    // `CHAT_PROJECTS`, so the session there, the most recent of all, is the private
-    // chat's.
+    // the first one the daemon happens to hold. No group lists the throwaway root, so the
+    // session there, the most recent of all, is the private chat's.
     for (session, cwd) in [
         ("fedcba9876543210", project(root).as_path()),
         ("0123456789abcdef", project(root).as_path()),

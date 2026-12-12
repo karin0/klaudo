@@ -14,9 +14,12 @@ that has not posted there yet takes the topic of the most recent session of its 
 so a conversation restarted in a project stays in its topic. In a chat split into
 topics, a session new to the daemon that no message from the chat started, in a project
 with no session standing in a topic, opens a topic named after the project's directory,
-which the project's later sessions inherit. A session that stood outside every topic
-moves the same way when the terminal or the Agent SDK resumes it, so a session resumed
-for every turn leaves the place it held before the chat was split.
+which the project's later sessions inherit. A session that stood outside every topic of
+its project's chat, or in another chat, moves the same way when the terminal or the
+Agent SDK resumes it, so a session resumed for every turn leaves the place it held
+before the chat was split. A running session standing in another chat than its project's
+moves when the daemon starts, since that is when a change to the config moves its
+project to another group.
 
 `/split` opens a topic for the session a message would reach, named after its latest
 prompt, and moves the session there the way `/resume` does. Claude Code's `/branch`

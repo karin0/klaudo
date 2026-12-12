@@ -5,8 +5,8 @@ use std::process::{Child, Stdio};
 use serde_json::json;
 
 use crate::common::{
-    GRACE, GROUP, GUEST, OWNER, collect, daemon, delivered, from_session, guested, person, prepare,
-    project, replying_to, terminal, wait_for, within,
+    GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, guested,
+    person, prepare, project, replying_to, terminal, wait_for, within,
 };
 
 /// `/stop` sends the session a message reaches Escape while it runs a turn, and the turn
@@ -143,11 +143,7 @@ fn a_shell_command_is_moved_into_the_background_from_the_chat() {
 fn a_prompt_claude_code_never_reports_shows_the_terminal() {
     let (temporary, calls, chat) = prepare("unreported");
     let root = temporary.path();
-    let mut env = std::fs::OpenOptions::new()
-        .append(true)
-        .open(root.join("config/klaudo/env"))
-        .expect("credentials");
-    writeln!(env, "ATTACH_COMMAND=/bin/true").expect("the program");
+    configure(root, &json!({"attach_command": "/bin/true"}));
     std::fs::write(root.join("screen"), "❯ a draftunreported\n").expect("the screen");
     let daemon = daemon(root);
     let transcript = root.join("transcript.jsonl");
@@ -237,11 +233,7 @@ fn a_prompt_left_in_the_input_box_is_entered_again() {
 fn a_session_waiting_on_a_dialog_is_typed_nothing() {
     let (temporary, calls, chat) = prepare("dialog");
     let root = temporary.path();
-    let mut env = std::fs::OpenOptions::new()
-        .append(true)
-        .open(root.join("config/klaudo/env"))
-        .expect("credentials");
-    writeln!(env, "ATTACH_COMMAND=/bin/true").expect("the program");
+    configure(root, &json!({"attach_command": "/bin/true"}));
     let scrolled = (0..20)
         .map(|line| format!("earlier {line}\n"))
         .collect::<Vec<_>>()

@@ -1,7 +1,7 @@
 # Review page
 
 Claude Code links to the files it talks about, as in
-`[listen.rs:588](src/listen.rs#L588)`. Once `WEB_LISTEN` is set, each inline link of a
+`[listen.rs:588](src/listen.rs#L588)`. Once `web_listen` is set, each inline link of a
 message whose target has no scheme opens a page of every file the message links to in
 the bot's main Mini App, which the daemon serves. The page opens at the link's own file
 and at the lines a fragment `#L12` or `#L12-L20` names, or else a suffix `:12` or
@@ -78,11 +78,11 @@ by no link, are in a code span.
 Only Telegram can open the page, since the daemon checks the signature Telegram puts on
 what it hands the page with its own key, so a leaked bot token cannot open it. The page
 reaches as far as a reply could: the user reads any file the daemon can, and a guest only
-the sessions and the files inside `CHAT_PROJECTS`, with symlinks resolved, and the
-changes of a working tree whose top is inside them, so the page of a message's files
-shows a guest no changes when that top is outside them. The page stops loading files six
-hours after it was opened, until the link is opened again. A file past 1 MiB or not in
-UTF-8 is refused.
+the sessions and the files inside the projects of their groups, with symlinks resolved,
+and the changes of a working tree whose top is inside them, so the page of a message's
+files shows a guest no changes when that top is outside them. The page stops loading
+files six hours after it was opened, until the link is opened again. A file past 1 MiB
+or not in UTF-8 is refused.
 
 ## Build
 

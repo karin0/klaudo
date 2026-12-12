@@ -43,11 +43,11 @@ impl Machine {
         } else {
             return self.say(place, &format!("{} is not a directory", code(argument)));
         };
-        if !self.reaches(from.guest.as_deref(), place, &held) {
+        if !self.reaches(from.guest.as_ref(), place, &held) {
             return;
         }
         let Some(links) = Links::new(self.app, id, None) else {
-            return self.say(place, "this daemon serves no review page; set `WEB_LISTEN`");
+            return self.say(place, "this daemon serves no review page; set `web_listen`");
         };
         let line = changes::top(&held).and_then(|top| {
             let since = changes::pushed(&top)?;

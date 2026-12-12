@@ -15,7 +15,7 @@ fn the_commands_are_listed_for_the_user_in_both_chats_and_for_each_guest_in_the_
             .iter()
             .all(|menu| menu["commands"][0]["command"] == "new")
     );
-    // With no `ATTACH_COMMAND`, there is nothing for `/attach` to run.
+    // With no `attach_command`, there is nothing for `/attach` to run.
     assert!(menus.iter().all(|menu| {
         !menu["commands"]
             .to_string()

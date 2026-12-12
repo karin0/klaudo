@@ -198,7 +198,7 @@ impl Machine {
             .and_then(|address| self.addressed(&address))
             .map(|(id, session)| (id.clone(), session.dir.clone()));
         if let Some((_, dir)) = &reached
-            && !self.reaches(from.guest.as_deref(), place, dir)
+            && !self.reaches(from.guest.as_ref(), place, dir)
         {
             return;
         }

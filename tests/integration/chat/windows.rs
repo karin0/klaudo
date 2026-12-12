@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -7,9 +6,9 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::common::{
-    Call, GRACE, GROUP, GUEST, OWNER, collect, daemon, delivered, from_session, hook, in_topic_77,
-    klaudo, now, person, prepare, project, report, run_daemon, seed_state, started, terminal,
-    wait_for, within,
+    Call, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, hook,
+    in_topic_77, klaudo, now, person, prepare, project, report, run_daemon, seed_state, started,
+    terminal, wait_for, within,
 };
 
 /// A reply to a `/new` anchor removes the reply box the anchor opened, once the window
@@ -548,11 +547,7 @@ fn a_window_late_to_start_shows_its_screen() {
     .expect("a program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("an executable program");
-    let mut env = std::fs::OpenOptions::new()
-        .append(true)
-        .open(root.join("config/klaudo/env"))
-        .expect("credentials");
-    writeln!(env, "ATTACH_COMMAND={}", program.display()).expect("the program");
+    configure(root, &json!({"attach_command": program}));
     std::fs::write(
         root.join("screen"),
         " Is this a project you trust?\n\n ❯ No, exit\n   Yes, I trust this folder\n",
@@ -609,11 +604,11 @@ fn a_window_late_to_start_shows_its_screen() {
     drop(daemon);
 }
 
-/// `/attach` runs `ATTACH_COMMAND` with the pane of the session a message would reach
+/// `/attach` runs `attach_command` with the pane of the session a message would reach
 /// and its server's socket as arguments, resuming an exited session in a window first,
 /// and answers a program that fails with its complaint.
 #[test]
-fn a_terminal_is_attached_by_the_program_the_env_file_names() {
+fn a_terminal_is_attached_by_the_program_the_config_names() {
     let (temporary, calls, chat) = prepare("attach");
     let root = temporary.path();
     let (attached, refused) = (root.join("attached"), root.join("refused"));
@@ -629,11 +624,7 @@ fn a_terminal_is_attached_by_the_program_the_env_file_names() {
     .expect("a program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("an executable program");
-    let mut env = std::fs::OpenOptions::new()
-        .append(true)
-        .open(root.join("config/klaudo/env"))
-        .expect("credentials");
-    writeln!(env, "ATTACH_COMMAND={}", program.display()).expect("the program");
+    configure(root, &json!({"attach_command": program}));
     let daemon = daemon(root);
     // A guest is never attached, so their menu leaves `/attach` out.
     let attaching: Vec<_> = chat
@@ -681,7 +672,7 @@ fn a_terminal_is_attached_by_the_program_the_env_file_names() {
     assert_eq!(
         said.markdown,
         format!(
-            "`ATTACH_COMMAND` failed\n\n```\n{}: refused\n```",
+            "`attach_command` failed\n\n```\n{}: refused\n```",
             program.display()
         )
     );
@@ -699,7 +690,7 @@ fn a_terminal_is_attached_by_the_program_the_env_file_names() {
     drop(daemon);
 }
 
-/// `/issues` runs `ISSUES_COMMAND` in the directory of the session a message would reach,
+/// `/issues` runs `issues_command` in the directory of the session a message would reach,
 /// with the text after it, its links and code kept, as its one argument, and posts what
 /// the program prints under the session's head.
 #[test]
@@ -719,11 +710,7 @@ fn issues_are_listed_or_filed_by_the_program_the_env_file_names() {
     .expect("a program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("an executable program");
-    let mut env = std::fs::OpenOptions::new()
-        .append(true)
-        .open(root.join("config/klaudo/env"))
-        .expect("credentials");
-    writeln!(env, "ISSUES_COMMAND={}", program.display()).expect("the program");
+    configure(root, &json!({"issues_command": program}));
     let daemon = daemon(root);
     // A guest is refused the issues, so their menu leaves `/issues` out.
     let listing: Vec<_> = chat
@@ -776,16 +763,13 @@ fn issues_are_listed_or_filed_by_the_program_the_env_file_names() {
     drop(daemon);
 }
 
-/// A session in a window the daemon opened, unheard from for longer than `IDLE_HOURS`,
+/// A session in a window the daemon opened, unheard from for longer than `idle_hours`,
 /// has its window closed, unless a command it started is still running.
 #[test]
 fn a_window_idle_for_long_is_closed_unless_a_command_still_runs() {
     let (temporary, _calls, _chat) = prepare("idle");
     let root = temporary.path();
-    let env = root.join("config/klaudo/env");
-    let mut settings = std::fs::read_to_string(&env).expect("the settings");
-    settings.push_str("IDLE_HOURS=1\n");
-    std::fs::write(&env, settings).expect("the settings");
+    configure(root, &json!({"idle_hours": 1}));
     let idle = Command::new("sleep")
         .arg("10")
         .spawn()
@@ -835,10 +819,7 @@ fn a_window_idle_for_long_is_closed_unless_a_command_still_runs() {
 fn a_window_just_typed_into_is_not_closed_for_idling() {
     let (temporary, _calls, chat) = prepare("typed");
     let root = temporary.path();
-    let env = root.join("config/klaudo/env");
-    let mut settings = std::fs::read_to_string(&env).expect("the settings");
-    settings.push_str("IDLE_HOURS=1\n");
-    std::fs::write(&env, settings).expect("the settings");
+    configure(root, &json!({"idle_hours": 1}));
     // A reply is typed into the session.
     let (session, pid) = terminal(root);
     // Idle for just short of the hour when the daemon starts.

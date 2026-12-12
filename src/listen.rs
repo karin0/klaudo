@@ -30,6 +30,7 @@ use kuriero::{CallbackQuery, Message, User};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::config::config;
 use crate::hook::{self, Event};
 use crate::process::Process;
 use crate::telegram::{Place, Sound, Telegram};
@@ -60,7 +61,7 @@ const STALL: Duration = Duration::from_secs(5);
 const ENTER_AGAIN: Duration = Duration::from_secs(1);
 /// How many hours a session in a window the daemon opened goes unheard from between
 /// turns before the window is closed, which frees its memory and leaves a reply to resume
-/// it, unless `IDLE_HOURS` says otherwise. A background subagent reports nothing until it
+/// it, unless `idle_hours` in the config says otherwise. A background subagent reports nothing until it
 /// finishes, so this outlasts any it runs. A command still running in the background
 /// keeps the window open.
 const IDLE_HOURS: u64 = 6;
@@ -173,8 +174,8 @@ pub fn run() {
     let (landed, arrivals) = channel();
     let telegram = Arc::new(Telegram::new());
     let (attach, issues) = (
-        Program::new("ATTACH_COMMAND"),
-        Program::new("ISSUES_COMMAND"),
+        Program::new("attach_command", config().attach_command.as_ref()),
+        Program::new("issues_command", config().issues_command.as_ref()),
     );
     let (commands, guests) = menus(&attach, &issues);
     let poller = Arc::clone(&telegram);
@@ -182,11 +183,11 @@ pub fn run() {
     std::thread::spawn(move || poll(&poller, &updates, &commands, &guests, started));
     let kept = crate::state_home();
     fs::create_dir_all(&kept).expect("state directory");
-    let page = web::listen();
+    let page = config().web_listen;
     let lists = Arc::new(web::Lists::new(kept.join("links")));
     if let Some(listen) = page {
         let server = TcpListener::bind(listen)
-            .unwrap_or_else(|error| panic!("WEB_LISTEN {listen}: {error}"));
+            .unwrap_or_else(|error| panic!("web_listen {listen}: {error}"));
         let (telegram, landed, lists) = (Arc::clone(&telegram), landed.clone(), Arc::clone(&lists));
         std::thread::spawn(move || review::serve(server, telegram, landed, lists));
     }
@@ -224,7 +225,7 @@ pub fn run() {
         opening: Vec::new(),
         ended,
         swept: Instant::now(),
-        idle: crate::telegram::number("IDLE_HOURS").unwrap_or(IDLE_HOURS) * 60 * 60 * 1000,
+        idle: config().idle_hours.unwrap_or(IDLE_HOURS) * 60 * 60 * 1000,
         running_file,
         ended_file,
         files,
@@ -232,12 +233,13 @@ pub fn run() {
         limits: BTreeMap::new(),
         attach,
         issues,
-        guest_push: crate::telegram::flag("GUEST_PUSH"),
+        guest_push: config().guest_push,
         app,
         topical,
     };
     // Whatever exited while nothing was listening.
     machine.sweep();
+    machine.rehome();
     loop {
         let arrival = match machine.due() {
             Some(at) => arrivals.recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -315,7 +317,7 @@ fn answered<T>(call: impl Fn() -> Option<T>) -> T {
 fn main_app(bot: &User, lists: Arc<web::Lists>) -> &'static web::App {
     assert!(
         bot.has_main_web_app,
-        "WEB_LISTEN is set, but the bot has no main Mini App"
+        "web_listen is set, but the bot has no main Mini App"
     );
     let username = bot.username.as_ref().expect("a bot's username");
     Box::leak(Box::new(web::App::new(username, lists)))
@@ -759,19 +761,16 @@ impl Machine {
                 .clone()
                 .unwrap_or_else(|| PathBuf::from(&event.cwd));
             let mut session = Session::new(dir, process, pane.clone(), now_millis());
-            // A resumed session keeps its id, and with its trail its topic. One that stood
-            // outside every topic of a chat split into topics moves as a new session would,
-            // unless the chat resumed it, which placed it where it was asked.
+            // A resumed session keeps its id, and with its trail its topic. A stray one
+            // moves as a new session would, unless the chat resumed it, which placed it
+            // where it was asked.
             if let Some(index) = self.ended.iter().position(|ended| ended.id == id) {
                 session.trail = self.ended.remove(index).expect("a listed index").trail;
                 self.save_ended();
-                let stray = session.trail.last.is_some_and(|last| {
-                    last.place.topic.is_none() && self.topical.contains(&last.place.chat)
-                });
                 let asked = self.opening.iter().any(
                     |opening| matches!(&opening.start, Start::Resume(resumed) if *resumed == id),
                 );
-                if stray && !asked {
+                if self.strays(&session) && !asked {
                     session.trail.last = Some(Last::now(self.starting(&session.dir), None));
                 }
             } else {
@@ -914,6 +913,39 @@ impl Machine {
         })
     }
 
+    /// Whether the session's home lies outside every topic of a chat split into topics,
+    /// where no new session of its project starts.
+    fn strays(&self, session: &Session) -> bool {
+        let home = session.home(&self.telegram);
+        home.topic.is_none() && self.topical.contains(&home.chat)
+    }
+
+    /// Moves each running session left in a chat other than its project's to where a new
+    /// session of its project starts, since the chat a project posts in can change
+    /// between two runs of the daemon.
+    fn rehome(&mut self) {
+        let moved: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| {
+                session
+                    .trail
+                    .last
+                    .is_some_and(|last| last.place.chat != self.telegram.chat(&session.dir))
+                    && self.strays(session)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &moved {
+            let place = self.starting(&self.sessions[id].dir);
+            let session = self.sessions.get_mut(id).expect("a session just listed");
+            session.trail.last = Some(Last::now(place, None));
+        }
+        if !moved.is_empty() {
+            self.save();
+        }
+    }
+
     /// Where a session's messages go: its turn's thread, or its home between turns.
     fn thread(&self, session: &Session) -> Thread {
         session.turn.as_ref().map_or(
@@ -1019,7 +1051,7 @@ impl Machine {
 
     /// Shows the chat the screen of each window whose session is late to start, and of
     /// each session late to report text typed as a prompt, once, with a button that
-    /// attaches to it where `ATTACH_COMMAND` is set. Enter is pressed again first for text
+    /// attaches to it where `attach_command` is set. Enter is pressed again first for text
     /// still in the input box, which a dialog would take as its default choice instead.
     fn stalled(&mut self) {
         let now = Instant::now();

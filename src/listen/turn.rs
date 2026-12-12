@@ -11,7 +11,7 @@ use crate::changes::{self, Start, Summary};
 use crate::hook::{self, Event, Produced, Tool};
 use kuriero::Message;
 
-use crate::telegram::{self, Admitted, MAX_BLOCKS, MAX_BYTES, Place, Post, Sound};
+use crate::telegram::{self, Admitted, Guest, MAX_BLOCKS, MAX_BYTES, Place, Post, Sound};
 use crate::web::Links;
 
 use super::attach;
@@ -251,8 +251,8 @@ pub(super) struct Ask {
     pub(super) files: Vec<PathBuf>,
     pub(super) place: Place,
     pub(super) message: i64,
-    /// The name of the guest who sent the text, which is `None` for the user.
-    pub(super) guest: Option<String>,
+    /// The guest who sent the text, which is `None` for the user.
+    pub(super) guest: Option<Guest>,
     /// What the daemon does next unless Claude Code has reported the text as a prompt by
     /// then. Only text typed as a prompt has one.
     pub(super) stalls: Option<Stall>,
@@ -1233,7 +1233,7 @@ impl Machine {
             self.say(place, NOTHING_RUNS);
             return None;
         };
-        if !self.reaches(from.guest.as_deref(), place, &session.dir) {
+        if !self.reaches(from.guest.as_ref(), place, &session.dir) {
             return None;
         }
         if session.turn.is_none() {

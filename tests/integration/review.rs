@@ -9,8 +9,8 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use crate::common::{
-    Call, Chat, Daemon, GROUP, GUEST, OWNER, STRANGER, collect, daemon, from_session, guested,
-    hook, hook_in_pane, listening, now, prepare, project, replying_to, terminal, wait_for,
+    Call, Chat, Daemon, GROUP, GUEST, OWNER, STRANGER, collect, configure, daemon, from_session,
+    guested, hook, hook_in_pane, listening, now, prepare, project, replying_to, terminal, wait_for,
 };
 
 /// `/diff` answers under the head of the session a message would reach with a link to
@@ -141,7 +141,7 @@ fn diff_needs_the_review_page() {
     let made = collect(&calls, |call| call.label.starts_with("sendRichMessage"));
     assert_eq!(
         made.last().expect("the answer").markdown,
-        "this daemon serves no review page; set `WEB_LISTEN`"
+        "this daemon serves no review page; set `web_listen`"
     );
     drop(daemon);
 }
@@ -174,7 +174,7 @@ fn the_mini_app_shows_a_file_to_whom_a_reply_could_reach() {
             "lines": [lines], "content": "fn a() {}\nfn b() {}\n"}], "file": 0, "lines": lines})
     );
     // The owner can read anything a shell of theirs could, and a guest neither a session
-    // outside `CHAT_PROJECTS` nor a file outside them.
+    // outside the group's projects nor a file outside them.
     let both = format!("{SHARED}_1_0__{}", base64url("src/a.rs#L2\n../outside"));
     let read = |user: i64| {
         let (status, shown) = page("/api/open", &signed(user, &both));
@@ -459,25 +459,19 @@ fn a_daemon_serving_the_page_stops_when_the_bot_has_no_main_mini_app() {
     assert!(!daemon.child.wait().expect("the daemon's exit").success());
 }
 
-/// The session in `CHAT_PROJECTS` that `guested` seeds.
+/// The session in the group's project that `guested` seeds.
 const SHARED: &str = "0123456789abcdef";
 
-/// A test whose env file has the daemon serve the bot's main Mini App on a port the
+/// A test whose config has the daemon serve the bot's main Mini App on a port the
 /// kernel picks, with a file `src/a.rs` in the project and one outside it.
 fn reviewing(name: &str) -> (TempDir, Receiver<Call>, Chat) {
     let (temporary, calls, chat) = prepare(name);
     chat.main_app.store(true, Ordering::Relaxed);
     let root = temporary.path();
-    let mut env = std::fs::OpenOptions::new()
-        .append(true)
-        .open(root.join("config/klaudo/env"))
-        .expect("credentials");
-    writeln!(
-        env,
-        "WEB_LISTEN=127.0.0.1:0\nINIT_DATA_KEY={}",
-        telegram_public_key()
-    )
-    .expect("the page's settings");
+    configure(
+        root,
+        &json!({"web_listen": "127.0.0.1:0", "init_data_key": telegram_public_key()}),
+    );
     std::fs::create_dir(project(root).join("src")).expect("a source directory");
     std::fs::write(project(root).join("src/a.rs"), "fn a() {}\nfn b() {}\n").expect("a file");
     std::fs::write(root.join("outside"), "kept from guests\n").expect("a file outside");

@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::changes::{self, Commit, Place};
 use crate::hook;
-use crate::telegram::{Sound, Telegram, rich_markdown};
+use crate::telegram::{Guest, Sound, Telegram, rich_markdown};
 use crate::web::{self, Linked, Links, Lists, Opens, Target};
 
 use super::chat::{IN_DIALOG, unseen};
@@ -59,8 +59,8 @@ const OUTSIDE: &str = "that conversation runs outside tmux, where nothing can be
 #[derive(Clone)]
 pub(super) struct Visit {
     session: String,
-    /// The name of the guest who opened it, `None` for the user.
-    guest: Option<String>,
+    /// The guest who opened it, `None` for the user.
+    guest: Option<Guest>,
 }
 
 /// What the page asks of the machine, with where its answer goes.
@@ -211,13 +211,14 @@ pub(super) fn serve(
     landed: Sender<Arrival>,
     lists: Arc<Lists>,
 ) {
-    let token = crate::telegram::setting("BOT_TOKEN").expect("the daemon has a BOT_TOKEN");
-    let (bot, _) = token
+    let config = crate::config::config();
+    let (bot, _) = config
+        .token
         .split_once(':')
         .expect("BOT_TOKEN is the bot's id, a colon and its secret");
-    let key = crate::telegram::setting("INIT_DATA_KEY");
+    let key = config.init_data_key.as_deref().unwrap_or(TELEGRAM_KEY);
     let server = Arc::new(Server {
-        verifier: Verifier::new(bot, key.as_deref().unwrap_or(TELEGRAM_KEY)),
+        verifier: Verifier::new(bot, key),
         telegram,
         landed,
         tags: ASSETS.iter().map(|(_, _, body)| tag(body)).collect(),
@@ -747,7 +748,7 @@ impl Verifier {
     fn new(bot: &str, key: &str) -> Self {
         let key = unhex(key)
             .filter(|key| key.len() == 32)
-            .expect("INIT_DATA_KEY is an Ed25519 key in hex");
+            .expect("init_data_key is an Ed25519 key in hex");
         Self {
             bot: bot.to_owned(),
             key: UnparsedPublicKey::new(&ED25519, key),
@@ -1010,14 +1011,14 @@ impl Machine {
     }
 
     /// The directory of the session the page was opened on, once the visitor may see it:
-    /// a guest only what lies in `CHAT_PROJECTS`.
+    /// a guest only what lies in the projects of their groups.
     fn visited(&self, visit: &Visit) -> Result<PathBuf, String> {
         let dir = self
             .known()
             .find(|(id, _, _)| *id == visit.session)
             .map(|(_, dir, _)| dir.to_owned())
             .ok_or_else(|| unseen(&visit.session))?;
-        self.admits(visit.guest.as_deref(), &dir)?;
+        self.admits(visit.guest.as_ref(), &dir)?;
         Ok(dir)
     }
 
@@ -1028,7 +1029,7 @@ impl Machine {
             .join(path)
             .canonicalize()
             .map_err(|error| format!("{path}: {error}"))?;
-        self.admits(visit.guest.as_deref(), &file)?;
+        self.admits(visit.guest.as_ref(), &file)?;
         Ok(file)
     }
 
@@ -1038,7 +1039,7 @@ impl Machine {
         let dir = self.visited(visit)?;
         let held = self.resolved(visit, &dir, path)?;
         let top = changes::top(&held)
-            .and_then(|top| self.admits(visit.guest.as_deref(), &top).map(|()| top));
+            .and_then(|top| self.admits(visit.guest.as_ref(), &top).map(|()| top));
         Ok(Tree { dir, top })
     }
 
@@ -1064,7 +1065,7 @@ impl Machine {
             let chat = self.telegram.chat(&ended.dir);
             (ended.dir.clone(), ended.trail.home(chat))
         };
-        self.admits(visit.guest.as_deref(), &dir)?;
+        self.admits(visit.guest.as_ref(), &dir)?;
         // The review is refused before it is posted.
         if let Some(session) = self.sessions.get(&id) {
             if session.pane.is_none() {

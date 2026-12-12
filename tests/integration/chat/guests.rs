@@ -4,7 +4,8 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::common::{
-    GROUP, GUEST, OWNER, collect, from_session, guested, hook, prepare, project, terminal, wait_for,
+    GROUP, GUEST, OTHER_GROUP, OWNER, collect, configure, from_session, guested, hook, prepare,
+    project, terminal, wait_for,
 };
 
 /// A guest is answered in the group alone, and what they ask is typed in a tag that names
@@ -169,12 +170,21 @@ fn a_guest_is_given_the_rules_once_a_compaction() {
     let _ = session.wait();
 }
 
-/// A guest reaches the sessions of the projects in `CHAT_PROJECTS` alone, however a
-/// message names the session or the directory, and never a terminal.
+/// A guest reaches the sessions of the projects of the groups that list them alone,
+/// however a message names the session or the directory, and never a terminal. A group
+/// that does not list them ignores them.
 #[test]
 fn a_guest_is_refused_the_projects_outside_the_group() {
     let (temporary, calls, chat) = prepare("guest-refused");
     let root = temporary.path();
+    // The other group's project holds the group's, which stays the group's own.
+    configure(
+        root,
+        &json!({"chats": [
+            {"id": GROUP, "projects": [project(root)], "guests": [GUEST]},
+            {"id": OTHER_GROUP, "projects": [root]},
+        ]}),
+    );
     let (session, pid) = terminal(root);
     let daemon = guested(root, pid);
     let anchor = |dir: &Path| {
@@ -203,6 +213,7 @@ fn a_guest_is_refused_the_projects_outside_the_group() {
     );
     chat.replies(GROUP, GUEST, "/attach", &from_session("01234567"));
     chat.replies(GROUP, GUEST, "/issues", &from_session("01234567"));
+    chat.says(OTHER_GROUP, GUEST, &format!("/new {}", root.display()));
     chat.says(GROUP, GUEST, &format!("/new {}", project(root).display()));
     let made = collect(&calls, |call| {
         call.body["reply_markup"]["force_reply"] == true

@@ -12,7 +12,9 @@ Klaŭdo is Esperanto for Claude, spelled `klaudo` in commands and paths.
 
 ```sh
 sudo ln -s "$PWD/target/release/klaudo" /usr/local/bin/klaudo
-mkdir -p ~/.config/klaudo && ln -s <secrets file> ~/.config/klaudo/env
+mkdir -p ~/.config/klaudo
+ln -s <file holding the token> ~/.config/klaudo/env
+ln -s <config> ~/.config/klaudo/config.toml
 systemctl --user enable --now "$PWD/klaudo.service"
 ```
 
@@ -29,33 +31,55 @@ ordered before the daemon.
 
 ## Configuration
 
-The daemon reads these variables from `$XDG_CONFIG_HOME/klaudo/env`, and a change applies
-after a restart. A switch is on at `1` and off at `0` or
-when absent. A message Klaŭdo ignores is logged with its chat's and sender's ids, so
-`journalctl --user -u klaudo` shows what to write here. `RUST_LOG` in the daemon's
-environment filters the log, such as `info,kuriero=trace` to log every polled update.
+The bot's token is the one secret, so it has a file of its own,
+`$XDG_CONFIG_HOME/klaudo/env`, which holds `BOT_TOKEN=<token>` and nothing else. Every
+other setting is in `$XDG_CONFIG_HOME/klaudo/config.toml` beside it:
 
-| Variable | Meaning |
-| --- | --- |
-| `BOT_TOKEN` | The bot's token. |
-| `CHAT_ID` | The private chat or group turns go to. |
-| `USER_ID` | The one person answered, defaulting to `CHAT_ID`, so a group needs it. |
-| `CHAT_PROJECTS` | Absolute directories separated by `:`, whose terminal-started turns go to `CHAT_ID` and which guests may reach. Other turns go to the private chat. |
-| `GUEST_IDS` | User ids separated by `,`, answered in a group `CHAT_ID` alone. |
-| `GUEST_PUSH` | A switch letting Claude commit and push for a guest. |
-| `IDLE_HOURS` | How long a window the daemon opened stays open while its session idles, 6 by default. |
-| `ATTACH_COMMAND` | The program `/attach` runs, with 10 seconds to finish. Without it, `/attach` is left out of the command menu. |
-| `ISSUES_COMMAND` | The program `/issues` runs in the project's directory, with 10 seconds to finish. Without it, `/issues` is left out of the command menu. |
-| `WEB_LISTEN` | The address the review page is served on, such as `127.0.0.1:8080`. |
+```toml
+# The one person answered, whose private chat with the bot has the same id.
+user = 7
+# A switch letting Claude commit and push for a guest.
+guest_push = false
+# How long a window the daemon opened stays open while its session idles.
+idle_hours = 6
+# The program `/attach` runs, with 10 seconds to finish. Without it, `/attach` is left
+# out of the command menu.
+attach_command = "/home/me/bin/attach"
+# The program `/issues` runs in the project's directory, with 10 seconds to finish.
+# Without it, `/issues` is left out of the command menu.
+issues_command = "/home/me/bin/issues"
+# The address the review page is served on.
+web_listen = "127.0.0.1:8080"
+# Where the Bot API is reached, such as a local Bot API server.
+api_base = "https://api.telegram.org"
 
-Whoever can type into a terminal can do as much as its shell, so who `GUEST_IDS` names
-and which projects `CHAT_PROJECTS` lists is the boundary of what a guest can do.
+# A group, the absolute directories of the projects whose terminal-started turns go
+# there, and its guests, who are answered there alone, on the sessions of its projects.
+[[chats]]
+id = -1001
+projects = ["/srv/a", "/srv/b"]
+guests = [42, 43]
+
+[[chats]]
+id = -1002
+projects = ["/srv/a/c"]
+```
+
+Only `user` is required. The turns of a project no group lists go to the private chat,
+and a directory belongs to the group listing the deepest project that holds it. A change
+applies after a restart. A message Klaŭdo ignores is logged with its chat's and sender's
+ids, so `journalctl --user -u klaudo` shows what to write here. `RUST_LOG` in the
+daemon's environment filters the log, such as `info,kuriero=trace` to log every polled
+update.
+
+Whoever can type into a terminal can do as much as its shell, so who the `guests` of a
+group are and which `projects` it lists is the boundary of what a guest can do.
 [docs/chat.md](docs/chat.md) describes what the daemon adds to a guest's prompts, and an
-`ATTACH_COMMAND` for a phone running Termux and an `ISSUES_COMMAND`.
+`attach_command` for a phone running Termux and an `issues_command`.
 
 The review page needs a main Mini App, which BotFather sets up, and the daemon stops at
 start without one. Telegram opens a Mini App only over HTTPS, so a reverse proxy forwards
-the URL registered with BotFather to `WEB_LISTEN`, with any path prefix stripped. The
+the URL registered with BotFather to `web_listen`, with any path prefix stripped. The
 proxy should compress the page's scripts, may cache the files the page loads, and must
 keep the daemon's `Cache-Control` on the page itself.
 
@@ -96,7 +120,7 @@ text, so it invokes a skill the message names. [docs/chat.md](docs/chat.md) and
 Claude can post files to the turn's thread with `klaudo send <file>...`, and a line in
 `~/.claude/CLAUDE.md` pointing at `klaudo --help` is enough for Claude to learn it.
 
-With `WEB_LISTEN` set, a file link in Claude's answer opens the file in the review page,
+With `web_listen` set, a file link in Claude's answer opens the file in the review page,
 and a turn that changed tracked files ends with a link to its changes, where comments
 on the lines go back to the session as a review, as [docs/review.md](docs/review.md)
 describes.

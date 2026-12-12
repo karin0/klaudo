@@ -1,4 +1,4 @@
-//! `/issues`: the issues of a project, listed or filed by a program the env file names.
+//! `/issues`: the issues of a project, listed or filed by a program the config names.
 
 use kuriero::Message;
 
@@ -12,7 +12,7 @@ use super::chat::NEW;
 pub(super) const GUEST: &str = "a guest cannot list or file issues";
 
 impl Machine {
-    /// Runs `ISSUES_COMMAND` in the directory of the session a message replying to
+    /// Runs `issues_command` in the directory of the session a message replying to
     /// `replied` would reach, with `text` as its one argument when given, and posts what
     /// it prints under the session's head, so a reply reaches the session.
     pub(super) fn issues(&self, place: Place, asked: i64, replied: Option<&Message>, text: &str) {
@@ -41,7 +41,7 @@ impl Machine {
             move |telegram, output| {
                 let printed = String::from_utf8_lossy(&output);
                 let body = match printed.trim() {
-                    "" => "`ISSUES_COMMAND` printed nothing",
+                    "" => "`issues_command` printed nothing",
                     printed => printed,
                 };
                 let said = hook::compose(&head, "", "", body).markdown;

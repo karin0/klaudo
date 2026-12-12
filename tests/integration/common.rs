@@ -26,7 +26,10 @@ pub const HOLD: Duration = Duration::from_secs(1);
 pub const GROUP: i64 = -1001;
 pub const OWNER: i64 = 7;
 pub const STRANGER: i64 = 8;
-/// Listed in `GUEST_IDS`, so the group answers them on the sessions of the project.
+/// A second group, which no test lists unless it adds it to the config.
+pub const OTHER_GROUP: i64 = -1002;
+/// A guest of the group in the config, so the group answers them on the sessions of the
+/// project.
 pub const GUEST: i64 = 9;
 
 /// The running session of a test that last posted in topic 77 of the group after the
@@ -137,8 +140,8 @@ pub fn collect(calls: &Receiver<Call>, done: impl Fn(&Call) -> bool) -> Vec<Call
 }
 
 /// The daemon, knowing two sessions in the pane of the terminal `pid` runs on: one in
-/// the project, which is open to guests, and one in the throwaway root, which is outside
-/// `CHAT_PROJECTS` and so closed to them.
+/// the project, which is open to guests, and one in the throwaway root, which no group
+/// lists and so is closed to them.
 pub fn guested(root: &Path, pid: u32) -> Daemon {
     let session = |id: &str, dir: &Path| {
         json!({
@@ -196,8 +199,8 @@ pub fn terminal(root: &Path) -> (Child, u32) {
 }
 
 /// A throwaway root holding the runtime directory the daemon binds its socket in and
-/// the credentials file every `klaudo` process started from it reads, so a machine's
-/// own credentials stay out of the test. It is removed when the test drops it, which a
+/// the settings every `klaudo` process started from it reads, so a machine's own
+/// settings stay out of the test. It is removed when the test drops it, which a
 /// failing test does too.
 pub fn prepare(name: &str) -> (TempDir, Receiver<Call>, Chat) {
     let temporary = tempfile::Builder::new()
@@ -249,15 +252,34 @@ case "$1" in new-*) echo "%$(grep -c '^new-' "$log") $dir/tmux.sock" ;; esac
         .expect("an executable tmux");
     std::fs::create_dir(project(root)).expect("the project");
     std::fs::create_dir_all(root.join("config/klaudo")).expect("configuration directory");
-    std::fs::write(
-        root.join("config/klaudo/env"),
-        format!("BOT_TOKEN=111111:secret\nCHAT_ID={GROUP}\nUSER_ID={OWNER}\nGUEST_IDS={GUEST}\nCHAT_PROJECTS={}\nAPI_BASE=http://127.0.0.1:{port}\n", project(root).display()),
-    )
-    .expect("credentials");
+    std::fs::write(root.join("config/klaudo/env"), "BOT_TOKEN=111111:secret\n")
+        .expect("credentials");
+    std::fs::write(root.join("config/klaudo/config.toml"), "").expect("the config");
+    configure(
+        root,
+        &json!({
+            "user": OWNER,
+            "chats": [{"id": GROUP, "projects": [project(root)], "guests": [GUEST]}],
+            "api_base": format!("http://127.0.0.1:{port}"),
+        }),
+    );
     (temporary, calls, chat)
 }
 
-/// The directory the sessions of a test run in, listed in `CHAT_PROJECTS`, so their
+/// Sets each setting of `settings` in the test's config, in place of any it held.
+pub fn configure(root: &Path, settings: &serde_json::Value) {
+    let path = root.join("config/klaudo/config.toml");
+    let text = std::fs::read_to_string(&path).expect("the config");
+    let mut config: toml::Table = toml::from_str(&text).expect("a config the test wrote");
+    let toml::Value::Table(settings) = toml::Value::try_from(settings).expect("settings in TOML")
+    else {
+        panic!("settings are a table");
+    };
+    config.extend(settings);
+    std::fs::write(&path, toml::to_string(&config).expect("a config in TOML")).expect("the config");
+}
+
+/// The directory the sessions of a test run in, listed for the group in the config, so their
 /// turns go to the group and their heads read `project`.
 pub fn project(root: &Path) -> PathBuf {
     root.join("project")

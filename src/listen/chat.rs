@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use kuriero::{CallbackQuery, Entity, Message, RichText, User};
 
 use crate::hook;
-use crate::telegram::{Admitted, Place, Sound};
+use crate::telegram::{Admitted, Guest, Place, Sound};
 use crate::tmux::{self, Pane, Start};
 
 use super::render::code;
@@ -97,7 +97,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
 /// What a message reaching no session is answered with.
 pub(super) const NOTHING_RAN: &str = "no session has run here; `/new <directory>` opens one";
 
-/// What a guest reaching a session outside `CHAT_PROJECTS` is answered with.
+/// What a guest reaching a session outside the projects of their groups is answered with.
 const CLOSED: &str = "that project is not open to guests";
 
 /// What a message to a session waiting on a dialog is answered with.
@@ -290,10 +290,10 @@ impl Machine {
         match addressee {
             Ok(Some(address)) if address == NEW => match replied.and_then(body) {
                 // Anyone in the chat can write a message shaped like an anchor, and a
-                // `..` in its directory would pass the check of `CHAT_PROJECTS`.
+                // `..` in its directory would pass the check of a guest's projects.
                 Some(body) => match expand(&body) {
                     Some(cwd) => {
-                        if self.reaches(ask.guest.as_deref(), place, &cwd) {
+                        if self.reaches(ask.guest.as_ref(), place, &cwd) {
                             let opening =
                                 format!("opening a conversation in {}", code(&tilde(&cwd)));
                             match self.open(cwd, Start::New, Awaiting::Prompt(ask)) {
@@ -396,7 +396,7 @@ impl Machine {
     fn admitted(&self, sender: Option<&User>, message: &Message) -> Option<Admitted> {
         let admitted = self.telegram.accepts(sender, message);
         if admitted.is_none() {
-            // The ids to put in the env file are read from here.
+            // The ids to put in the config are read from here.
             log::info!(
                 "ignored: chat {} {:?} from {:?}",
                 message.chat.id,
@@ -409,15 +409,15 @@ impl Machine {
 
     /// Whether the sender, a `guest` when named, may reach the sessions in `dir`, which
     /// a guest who may not is answered in `place`.
-    pub(super) fn reaches(&self, guest: Option<&str>, place: Place, dir: &Path) -> bool {
+    pub(super) fn reaches(&self, guest: Option<&Guest>, place: Place, dir: &Path) -> bool {
         self.admits(guest, dir)
             .inspect_err(|error| self.say(place, error))
             .is_ok()
     }
 
     /// Whether the sender, a `guest` when named, may reach the sessions in `dir`.
-    pub(super) fn admits(&self, guest: Option<&str>, dir: &Path) -> Result<(), String> {
-        if guest.is_none() || self.telegram.shared(dir) {
+    pub(super) fn admits(&self, guest: Option<&Guest>, dir: &Path) -> Result<(), String> {
+        if guest.is_none_or(|guest| self.telegram.admits(guest.id, dir)) {
             Ok(())
         } else {
             Err(CLOSED.to_owned())
@@ -583,7 +583,7 @@ impl Machine {
             self.say(place, &format!("{} is not a directory", code(label)));
             return None;
         };
-        if !self.reaches(from.guest.as_deref(), place, &dir) {
+        if !self.reaches(from.guest.as_ref(), place, &dir) {
             return None;
         }
         let now = now_millis();
@@ -625,7 +625,7 @@ impl Machine {
             );
             return None;
         };
-        if !self.reaches(from.guest.as_deref(), place, dir) {
+        if !self.reaches(from.guest.as_ref(), place, dir) {
             return None;
         }
         let last = trail
@@ -657,7 +657,7 @@ impl Machine {
         else {
             return self.say(place, NOTHING_RAN);
         };
-        if !self.reaches(from.guest.as_deref(), place, dir) {
+        if !self.reaches(from.guest.as_ref(), place, dir) {
             return;
         }
         let (id, name) = (id.to_owned(), trail.prompt.clone());
@@ -929,7 +929,7 @@ impl Machine {
             self.say(place, &format!("{} is not a directory", code(argument)));
             return None;
         };
-        if !self.reaches(from.guest.as_deref(), place, &cwd) {
+        if !self.reaches(from.guest.as_ref(), place, &cwd) {
             return None;
         }
         let head = hook::Head::new(&cwd, NEW, None);
@@ -1032,14 +1032,14 @@ impl Machine {
                 .position(|ended| ended.id.starts_with(address))
                 .ok_or_else(|| unseen(address))?;
             let (dir, id) = (self.ended[index].dir.clone(), self.ended[index].id.clone());
-            self.admits(ask.guest.as_deref(), &dir)?;
+            self.admits(ask.guest.as_ref(), &dir)?;
             self.open(dir, Start::Resume(id), Awaiting::Prompt(ask))?;
             self.ended[index].trail.last = typed;
             self.save_ended();
             return Ok(());
         };
         let (id, dir, transcript) = (id.clone(), session.dir.clone(), session.transcript_path());
-        self.admits(ask.guest.as_deref(), &dir)?;
+        self.admits(ask.guest.as_ref(), &dir)?;
         if session.pane.is_none() {
             self.windowable(&id)?;
             self.confirm(&id, &ask);
@@ -1057,7 +1057,7 @@ impl Machine {
                 Some(guest) => {
                     let rules =
                         (!ruled(transcript.as_deref())).then(|| rules(&dir, self.guest_push));
-                    guested(guest, &text, &ask.files, rules.as_deref())
+                    guested(&guest.name, &text, &ask.files, rules.as_deref())
                 }
                 None => text,
             };
@@ -1118,7 +1118,7 @@ impl Machine {
         else {
             return self.say(place, &unseen(id));
         };
-        if !self.reaches(from.guest.as_deref(), place, &dir) {
+        if !self.reaches(from.guest.as_ref(), place, &dir) {
             return;
         }
         let ask = Ask {

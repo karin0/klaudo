@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::ErrorKind;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -19,20 +18,10 @@ use ring::digest;
 use serde::Serialize;
 
 use crate::changes;
-use crate::telegram::setting;
 
 /// The longest `startapp` parameter measured to reach the page, since Telegram refused
 /// one of 2048 characters.
 const PARAMETER_MAX: usize = 1024;
-
-/// Where the daemon serves the page, or `None` when the env file has it serve none.
-pub fn listen() -> Option<SocketAddr> {
-    setting("WEB_LISTEN").map(|listen| {
-        listen
-            .parse()
-            .unwrap_or_else(|error| panic!("WEB_LISTEN {listen}: {error}"))
-    })
-}
 
 /// The main Mini App of a bot, and where the daemon keeps the files of the messages
 /// linking to it.

@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::common::{
-    Call, Chat, GROUP, GUEST, OWNER, collect, daemon, delivered, drained, hook, hook_in_pane,
-    in_topic_77, klaudo, now, person, prepare, project, replying_to, report, seed_state, started,
-    terminal, typed, wait_for, within,
+    Call, Chat, GROUP, GUEST, OTHER_GROUP, OWNER, collect, configure, daemon, delivered, drained,
+    hook, hook_in_pane, in_topic_77, klaudo, now, person, prepare, project, replying_to, report,
+    seed_state, started, terminal, typed, wait_for, within,
 };
 
 /// A topic holds its own conversations: a message there reaches only a session whose
@@ -220,6 +220,44 @@ fn a_project_without_a_topic_opens_one_in_a_forum() {
         topics.iter().map(|(_, body)| body).collect::<Vec<_>>(),
         [&json!({"chat_id": GROUP, "name": "project"})]
     );
+    drop(daemon);
+}
+
+/// A running session of a project moved to another forum since the daemon last ran
+/// moves into a topic opened there for its project.
+#[test]
+fn a_project_moved_to_another_forum_takes_its_sessions_into_a_topic_there() {
+    let (temporary, calls, chat) = prepare("project-moves");
+    let root = temporary.path();
+    chat.forum.store(true, Ordering::Relaxed);
+    let id = in_topic_77(root);
+    configure(
+        root,
+        &json!({"chats": [{"id": OTHER_GROUP, "projects": [project(root)]}]}),
+    );
+    let daemon = daemon(root);
+
+    hook(
+        root,
+        &json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": id,
+            "cwd": project(root),
+            "prompt": "carry on",
+        }),
+    );
+    let made = collect(&calls, |call| call.label.starts_with("sendRichMessage"));
+    let topic = made
+        .iter()
+        .find(|call| call.label == "createForumTopic")
+        .expect("a topic for the project");
+    assert_eq!(
+        topic.body,
+        json!({"chat_id": OTHER_GROUP, "name": "project"})
+    );
+    let prompt = made.last().expect("the prompt");
+    assert_eq!(prompt.chat, Some(OTHER_GROUP));
+    assert_eq!(prompt.body["message_thread_id"], json!(topic.id));
     drop(daemon);
 }
 
@@ -1161,7 +1199,7 @@ fn a_branch_into_another_directory_runs_in_a_window_there() {
     let other = project(root).join("other");
     std::fs::create_dir(&other).expect("another directory");
     let private = root.join("private");
-    std::fs::create_dir(&private).expect("a directory outside `CHAT_PROJECTS`");
+    std::fs::create_dir(&private).expect("a directory no group lists");
     let daemon = daemon(root);
 
     chat.says_in(GROUP, 77, OWNER, "/branch @nowhere try it");

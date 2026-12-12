@@ -9,11 +9,11 @@ since a session reports events the chat never shows. A session is in its project
 in the topic its last message went to, as [topics.md](topics.md) describes.
 
 A turn a message started is posted where the message came from. A turn started in the
-terminal goes to `CHAT_ID` when its project is in `CHAT_PROJECTS`, and to the private
-chat otherwise. In a group, a bot in Telegram's default privacy mode receives only
-commands and replies to its own messages, so an unaddressed message reaches Klaŭdo only
-once privacy mode is off in BotFather's `/setprivacy` or the bot is an admin. A channel
-is unsupported, since a post there carries no sender to check.
+terminal goes to the group of the config that lists its project, and to the private chat
+when no group lists it. In a group, a bot in Telegram's default privacy mode receives
+only commands and replies to its own messages, so an unaddressed message reaches Klaŭdo
+only once privacy mode is off in BotFather's `/setprivacy` or the bot is an admin. A
+channel is unsupported, since a post there carries no sender to check.
 
 ## Typing
 
@@ -106,7 +106,7 @@ with no `~` or `/` in front is the most recent project of the chat with that nam
 else the path from home. `/clear` posts the anchor of the project of the session the
 message would reach, which is the first choice `/new` alone offers, without the menu.
 `tmux attach -t klaudo` reaches a conversation that began on the phone. A window there
-whose session has been unheard from for `IDLE_HOURS` between turns is closed, to free its
+whose session has been unheard from for `idle_hours` between turns is closed, to free its
 memory, unless a process the session started is still running, and a reply resumes the
 session like any other that exited.
 
@@ -123,7 +123,7 @@ has to stay, since deleting it brings the anchor's box back.
 
 `/attach` shows the terminal of the session a message would reach on another device,
 for the dialogs a reply cannot answer, such as the `/rewind` picker. It runs the program
-`ATTACH_COMMAND` names with the session's tmux pane and the socket of its tmux server as
+`attach_command` names with the session's tmux pane and the socket of its tmux server as
 its two arguments, and marks the message with 👾 once the program succeeds. A session
 that has exited is resumed in a window first, which the terminal then shows starting.
 A window the daemon opened has no session to reach until its `SessionStart`, which
@@ -153,7 +153,7 @@ Both ssh connections need keys without a passphrase. Run inside tmux as
 `attach "$TMUX_PANE" "$(tmux display -p '#{socket_path}')"`, the program is tried
 without the chat.
 
-`/issues` runs the program `ISSUES_COMMAND` names in the directory of the session a
+`/issues` runs the program `issues_command` names in the directory of the session a
 message would reach, since a project may keep its issues somewhere its directory alone
 does not tell. Without an argument the program prints the project's issues, and with one,
 the text after `/issues` with its links and code written back as markdown, it files the
@@ -184,30 +184,31 @@ person alone.
 
 ## Guests
 
-Only `USER_ID` is answered, in `CHAT_ID` or in that person's private chat with the bot,
-and the guests in `GUEST_IDS`, in `CHAT_ID` alone. A guest reaches only the sessions and
-directories inside `CHAT_PROJECTS`, whichever message, anchor, menu or button names them,
-and is answered `that project is not open to guests` otherwise. Whoever can type into a
-terminal can do as much as its shell, so the grant itself, who and which projects, is the
-boundary. Within it, the daemon types each guest's text inside a `<guest>` tag that names
-the guest and lists the files they sent with it. The rules for guests, a
-`<system-reminder>` that says how to address a guest and limits Claude to routine
-development in the session's directory, away from the files outside it other than the
-toolchain's and the ones a tag lists, the system's state and the local network, go
-before the tag whenever the conversation in the session's transcript, which a rewind
-cuts back, holds no prompt opening with them since its latest compaction. A prompt typed just before an automatic compaction carries the tag
-alone, so the rules ask every summary to keep them verbatim, which the summaries of
-compactions after guests' prompts have done even without that request. Each `@` a guest
-writes reaches the terminal as `&#64;`, since Claude Code would attach the file it names
-before Claude reads the rules. A guest's `/compact` and `/branch` are typed as they were
-sent, since compacting and branching are routine work. Either with arguments goes inside
-the tag, since instructions to `/compact` would write the summary every later turn reads,
-and `/branch @` is refused to them. Their other slash commands go inside the tag, so
-Claude Code reads them as text, which keeps `/model`, `/permissions` and the like out of
-a guest's reach. `/attach` would hand over the
-terminal itself, and `/issues` runs a program with the daemon's own access, so a guest's
-menu leaves them out and the daemon refuses them to guests.
+Only the `user` of the config is answered, in its groups or in that person's private
+chat with the bot, and the `guests` of a group, in the groups that list them alone. A
+guest reaches only the sessions and directories of those groups' projects, whichever
+message, anchor, menu or button names them, and is answered
+`that project is not open to guests` otherwise. Whoever can type into a terminal can do
+as much as its shell, so the grant itself, who and which projects, is the boundary.
+Within it, the daemon types each guest's text inside a `<guest>` tag that names the
+guest and lists the files they sent with it. The rules for guests, a `<system-reminder>`
+that says how to address a guest and limits Claude to routine development in the
+session's directory, away from the files outside it other than the toolchain's and the
+ones a tag lists, the system's state and the local network, go before the tag whenever
+the conversation in the session's transcript, which a rewind cuts back, holds no prompt
+opening with them since its latest compaction. A prompt typed just before an automatic
+compaction carries the tag alone, so the rules ask every summary to keep them verbatim,
+which the summaries of compactions after guests' prompts have done even without that
+request. Each `@` a guest writes reaches the terminal as `&#64;`, since Claude Code
+would attach the file it names before Claude reads the rules. A guest's `/compact` and
+`/branch` are typed as they were sent, since compacting and branching are routine work.
+Either with arguments goes inside the tag, since instructions to `/compact` would write
+the summary every later turn reads, and `/branch @` is refused to them. Their other
+slash commands go inside the tag, so Claude Code reads them as text, which keeps
+`/model`, `/permissions` and the like out of a guest's reach. `/attach` would hand over
+the terminal itself, and `/issues` runs a program with the daemon's own access, so a
+guest's menu leaves them out and the daemon refuses them to guests.
 
-`GUEST_PUSH`, set to `1`, adds to the rules that Claude may create commits and
-push them for a guest. Telegram gives no email, so Claude asks the guest for the name
-and email that a `Co-Authored-By` trailer on each of their commits credits.
+`guest_push`, set to `true`, adds to the rules that Claude may create commits and push
+them for a guest. Telegram gives no email, so Claude asks the guest for the name and
+email that a `Co-Authored-By` trailer on each of their commits credits.

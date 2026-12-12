@@ -1,4 +1,4 @@
-//! A program the env file names for one of the daemon's commands.
+//! A program the config names for one of the daemon's commands.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -8,16 +8,16 @@ use crate::process;
 use crate::telegram::{Place, Sound, Telegram};
 
 pub(super) struct Program {
-    /// The variable of the env file naming the program.
+    /// The setting of the config naming the program.
     variable: &'static str,
     path: Option<PathBuf>,
 }
 
 impl Program {
-    pub(super) fn new(variable: &'static str) -> Self {
+    pub(super) fn new(variable: &'static str, path: Option<&PathBuf>) -> Self {
         Self {
             variable,
-            path: crate::telegram::setting(variable).map(PathBuf::from),
+            path: path.cloned(),
         }
     }
 

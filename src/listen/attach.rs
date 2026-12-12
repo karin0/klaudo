@@ -1,4 +1,4 @@
-//! A session's terminal, shown on another device by a program the env file names.
+//! A session's terminal, shown on another device by a program the config names.
 
 use std::process::Command;
 
@@ -15,7 +15,7 @@ use super::{Awaiting, Machine};
 pub(super) const GUEST: &str = "a guest cannot attach to a terminal";
 
 /// The button under a message about `pane` that attaches to it, where `attach`,
-/// `ATTACH_COMMAND`, is set.
+/// `attach_command`, is set.
 pub(super) fn button(attach: &Program, pane: &Pane) -> Vec<(String, String)> {
     attach
         .is_set()
@@ -75,7 +75,7 @@ impl Machine {
         }
     }
 
-    /// Runs `command`, `ATTACH_COMMAND`, with `pane` and its tmux server's socket as its
+    /// Runs `command`, `attach_command`, with `pane` and its tmux server's socket as its
     /// arguments, acknowledging the message `asked` when one asked.
     fn display(&self, mut command: Command, place: Place, pane: &Pane, asked: Option<i64>) {
         command.arg(&pane.id).arg(&pane.server);

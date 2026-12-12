@@ -1,4 +1,5 @@
 mod changes;
+mod config;
 mod hook;
 mod listen;
 mod process;

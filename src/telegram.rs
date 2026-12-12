@@ -1,7 +1,5 @@
-use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use kuriero::{
@@ -16,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ureq::unversioned::multipart::{Form, Part};
 
+use crate::config::{Group, config};
 use crate::web::Links;
 
 /// An upload of a file is as large as the 50 MB Telegram accepts from a bot, over
@@ -92,41 +91,37 @@ impl Place {
     }
 }
 
-/// A message to act on: where it was sent, and the name of the guest who sent it, which
-/// is `None` for the user.
+/// A message to act on: where it was sent, and the guest who sent it, which is `None`
+/// for the user.
 pub struct Admitted {
     pub place: Place,
-    pub guest: Option<String>,
+    pub guest: Option<Guest>,
+}
+
+/// A person besides the user, answered in the groups that list them, on the sessions of
+/// their projects.
+#[derive(Clone)]
+pub struct Guest {
+    pub id: i64,
+    /// How the guest signs their messages.
+    pub name: String,
 }
 
 pub struct Telegram {
     client: Client,
-    chat_id: i64,
     user_id: i64,
-    /// The directories whose sessions post in `CHAT_ID`; every other goes to the user's
-    /// private chat.
-    projects: Vec<PathBuf>,
-    /// The people besides the user answered in `CHAT_ID`, on the sessions of `projects`.
-    guests: Vec<i64>,
+    /// The groups of the config. The sessions of every other directory post in the
+    /// user's private chat.
+    groups: &'static [Group],
 }
 
 impl Telegram {
-    /// The credentials come from the file below, which every `klaudo` process reads for
-    /// itself.
     pub fn new() -> Self {
-        let token = required("BOT_TOKEN");
-        let chat_id = id(&required("CHAT_ID"), "CHAT_ID");
-        let user_id = user(chat_id, setting("USER_ID").map(|user| id(&user, "USER_ID")));
-        let projects = setting("CHAT_PROJECTS").map_or_else(Vec::new, |value| projects(&value));
-        let guests = setting("GUEST_IDS").map_or_else(Vec::new, |value| guests(chat_id, &value));
-        // The test stands a recording server in front of the daemon here.
-        let base = setting("API_BASE").unwrap_or_else(|| "https://api.telegram.org".to_owned());
+        let config = config();
         Self {
-            client: Client::new(&base, &token),
-            chat_id,
-            user_id,
-            projects,
-            guests,
+            client: Client::new(&config.api_base, &config.token),
+            user_id: config.user,
+            groups: &config.chats,
         }
     }
 
@@ -353,35 +348,48 @@ impl Telegram {
 
     /// Where a turn of the project at `dir` goes when nobody asked for it from the chat.
     pub fn chat(&self, dir: &Path) -> i64 {
-        if self.shared(dir) {
-            self.chat_id
-        } else {
-            self.user_id
-        }
+        self.group(dir).map_or(self.user_id, |group| group.id)
     }
 
-    /// Whether the sessions in `dir` are open to guests.
-    pub fn shared(&self, dir: &Path) -> bool {
-        listed(&self.projects, dir)
+    fn group(&self, dir: &Path) -> Option<&Group> {
+        group(self.groups, dir)
+    }
+
+    /// Whether the sessions in `dir` are open to the guest `guest`.
+    pub fn admits(&self, guest: i64, dir: &Path) -> bool {
+        self.group(dir)
+            .is_some_and(|group| group.guests.contains(&guest))
     }
 
     /// Who sent a message the chat sent and where, when it is one to act on: the user's
-    /// own, sent in `CHAT_ID` or in the user's private chat with the bot, whose id is the
-    /// user's, or a guest's, sent in `CHAT_ID`.
+    /// own, sent in a group of the config or in the user's private chat with the bot, whose id
+    /// is the user's, or a guest's, sent in a group that lists them.
     pub fn accepts(&self, sender: Option<&User>, message: &Message) -> Option<Admitted> {
         let place = Place::of(message);
         let guest = self.guest(sender?).ok()?;
-        (place.chat == self.chat_id || (guest.is_none() && place.chat == self.user_id))
-            .then_some(Admitted { place, guest })
+        let group = self.groups.iter().find(|group| group.id == place.chat);
+        let answered = match (&guest, group) {
+            (None, _) => group.is_some() || place.chat == self.user_id,
+            (Some(guest), Some(group)) => group.guests.contains(&guest.id),
+            (Some(_), None) => false,
+        };
+        answered.then_some(Admitted { place, guest })
     }
 
-    /// The name of `person` as a guest, `None` for the user, or why the daemon answers
+    /// `person` as a guest of some group, `None` for the user, or why the daemon answers
     /// neither.
-    pub fn guest(&self, person: &User) -> Result<Option<String>, &'static str> {
+    pub fn guest(&self, person: &User) -> Result<Option<Guest>, &'static str> {
         if person.id == self.user_id {
             Ok(None)
-        } else if self.guests.contains(&person.id) {
-            Ok(Some(name(person)))
+        } else if self
+            .groups
+            .iter()
+            .any(|group| group.guests.contains(&person.id))
+        {
+            Ok(Some(Guest {
+                id: person.id,
+                name: name(person),
+            }))
         } else {
             Err("this is not open to you")
         }
@@ -427,8 +435,9 @@ impl Telegram {
         });
     }
 
-    /// Lists `commands` in the command menu of both chats Klaŭdo answers the user in,
-    /// and `guests` in each guest's menu of `CHAT_ID`, each shown to that person alone.
+    /// Lists `commands` in the command menu of every chat Klaŭdo answers the user in, and
+    /// `guests` in each guest's menu of each group that lists them, each shown to that
+    /// person alone.
     pub fn register(&self, commands: &[(&str, &str)], guests: &[(&str, &str)]) {
         let (commands, guests) = (bot_commands(commands), bot_commands(guests));
         let mut scopes = vec![(
@@ -437,24 +446,14 @@ impl Telegram {
             },
             &commands,
         )];
-        if self.chat_id != self.user_id {
-            scopes.push((
-                CommandScope::ChatMember {
-                    chat_id: self.chat_id,
-                    user_id: self.user_id,
-                },
-                &commands,
-            ));
+        for group in self.groups {
+            let member = |user_id| CommandScope::ChatMember {
+                chat_id: group.id,
+                user_id,
+            };
+            scopes.push((member(self.user_id), &commands));
+            scopes.extend(group.guests.iter().map(|&guest| (member(guest), &guests)));
         }
-        scopes.extend(self.guests.iter().map(|&user_id| {
-            (
-                CommandScope::ChatMember {
-                    chat_id: self.chat_id,
-                    user_id,
-                },
-                &guests,
-            )
-        }));
         for (scope, commands) in scopes {
             self.call(&SetMyCommands { commands, scope });
         }
@@ -466,24 +465,19 @@ impl Telegram {
     }
 
     /// The chats Klaŭdo posts in that are split into topics: the private chat where the
-    /// bot has topic mode on, and `CHAT_ID` where it is a forum. `None` while Telegram is
-    /// out of reach.
+    /// bot has topic mode on, and each group of the config that is a forum. `None` while
+    /// Telegram is out of reach.
     pub fn topical(&self, bot: &User) -> Option<Vec<i64>> {
-        let forum = self.chat_id != self.user_id
-            && self
-                .call(&GetChat {
-                    chat_id: self.chat_id,
-                })?
-                .is_forum;
-        Some(
-            [
-                (bot.has_topics_enabled, self.user_id),
-                (forum, self.chat_id),
-            ]
-            .into_iter()
-            .filter_map(|(split, chat)| split.then_some(chat))
-            .collect(),
-        )
+        let mut topical = Vec::new();
+        if bot.has_topics_enabled {
+            topical.push(self.user_id);
+        }
+        for group in self.groups {
+            if self.call(&GetChat { chat_id: group.id })?.is_forum {
+                topical.push(group.id);
+            }
+        }
+        Some(topical)
     }
 
     /// One long poll for what the chat has sent since `offset`.
@@ -706,103 +700,14 @@ fn destination(markdown: &str, text_end: usize) -> Option<Range<usize>> {
     None
 }
 
-/// Where a machine's credentials live. It is the whole of where they come from, so a
-/// hook command is the binary's own path.
-fn env_file() -> PathBuf {
-    crate::xdg_home("XDG_CONFIG_HOME", ".config").join("klaudo/env")
-}
-
-/// What a credentials file assigns. A file that cannot be read stops the process, and
-/// so does a line that assigns nothing, which stays out of the message because it holds
-/// a credential.
-fn read(path: &Path) -> HashMap<String, String> {
-    let entries = match dotenvy::from_path_iter(path) {
-        Ok(entries) => entries,
-        Err(error) => panic!("{}: {error}", path.display()),
-    };
-    entries
-        .map(|entry| {
-            entry.unwrap_or_else(|_| panic!("{} holds a line that assigns nothing", path.display()))
-        })
-        .collect()
-}
-
-fn stored() -> &'static HashMap<String, String> {
-    static STORED: OnceLock<HashMap<String, String>> = OnceLock::new();
-    STORED.get_or_init(|| read(&env_file()))
-}
-
-pub fn setting(name: &str) -> Option<String> {
-    stored().get(name).cloned()
-}
-
-fn required(name: &str) -> String {
-    setting(name).unwrap_or_else(|| panic!("{name} is not in {}", env_file().display()))
-}
-
-/// A setting that is `1` or `0`, and off when absent.
-pub fn flag(name: &str) -> bool {
-    setting(name).is_some_and(|value| {
-        switch(&value)
-            .unwrap_or_else(|| panic!("{name} in {} is neither 1 nor 0", env_file().display()))
-    })
-}
-
-fn switch(value: &str) -> Option<bool> {
-    match value {
-        "1" => Some(true),
-        "0" => Some(false),
-        _ => None,
-    }
-}
-
-/// A setting holding a whole number.
-pub fn number(name: &str) -> Option<u64> {
-    let value = setting(name)?;
-    Some(
-        value
-            .parse()
-            .unwrap_or_else(|_| panic!("{name} in {} is not a whole number", env_file().display())),
-    )
-}
-
-fn id(value: &str, name: &str) -> i64 {
-    value
-        .parse()
-        .unwrap_or_else(|_| panic!("{name} in {} is not an integer id", env_file().display()))
-}
-
-/// `CHAT_PROJECTS` as `PATH` spells a list, each an absolute directory.
-fn projects(value: &str) -> Vec<PathBuf> {
-    std::env::split_paths(value)
-        .inspect(|project| {
-            assert!(
-                project.is_absolute(),
-                "CHAT_PROJECTS in {} holds {}, which is not an absolute directory",
-                env_file().display(),
-                project.display()
-            );
-        })
-        .collect()
-}
-
-/// Whether `dir` is one of `projects` or inside one, compared by whole components.
-fn listed(projects: &[PathBuf], dir: &Path) -> bool {
-    projects.iter().any(|project| dir.starts_with(project))
-}
-
-/// `GUEST_IDS` as a list of ids separated by `,`. A guest is answered in `CHAT_ID` alone,
-/// so a private `CHAT_ID`, which no guest can write in, holds none.
-fn guests(chat: i64, value: &str) -> Vec<i64> {
-    assert!(
-        chat < 0,
-        "CHAT_ID in {} is a private chat, so GUEST_IDS has nowhere to be answered",
-        env_file().display()
-    );
-    value
-        .split(',')
-        .map(|guest| id(guest.trim(), "GUEST_IDS"))
-        .collect()
+/// The group listing the deepest project that holds `dir`, compared by whole components.
+fn group<'a>(groups: &'a [Group], dir: &Path) -> Option<&'a Group> {
+    groups
+        .iter()
+        .flat_map(|group| group.projects.iter().map(move |project| (project, group)))
+        .filter(|(project, _)| dir.starts_with(project))
+        .max_by_key(|(project, _)| project.components().count())
+        .map(|(_, group)| group)
 }
 
 /// How a person signs their messages in Telegram.
@@ -810,19 +715,6 @@ fn name(user: &User) -> String {
     match &user.last_name {
         Some(last) => format!("{} {last}", user.first_name),
         None => user.first_name.clone(),
-    }
-}
-
-/// The user a chat without `USER_ID` belongs to, which is the private chat's own id. A
-/// group's id is negative and belongs to nobody, so a group needs `USER_ID`.
-fn user(chat: i64, user: Option<i64>) -> i64 {
-    match user {
-        Some(user) => user,
-        None if chat > 0 => chat,
-        None => panic!(
-            "CHAT_ID in {} is a group, so USER_ID is needed",
-            env_file().display()
-        ),
     }
 }
 
@@ -889,75 +781,24 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_is_on_at_1_and_off_at_0_alone() {
-        assert_eq!(switch("1"), Some(true));
-        assert_eq!(switch("0"), Some(false));
-        for other in ["", "true", "false", "yes", "01"] {
-            assert_eq!(switch(other), None);
-        }
-    }
-
-    #[test]
-    fn the_file_a_shell_used_to_source_reads_as_it_stands() {
-        let file = tempfile::NamedTempFile::new().expect("a file of the test's own");
-        std::fs::write(
-            file.path(),
-            "# credentials\nexport BOT_TOKEN=123:abc\nCHAT_ID=-42\nUSER_ID=7\nAPI_BASE='http://localhost:1'\n",
-        )
-        .expect("the test writes its own file");
-        let stored = read(file.path());
-
-        assert_eq!(stored["BOT_TOKEN"], "123:abc");
-        assert_eq!(stored["CHAT_ID"], "-42");
-        assert_eq!(stored["USER_ID"], "7");
-        assert_eq!(stored["API_BASE"], "http://localhost:1");
-        assert_eq!(stored.len(), 4);
-    }
-
-    #[test]
-    fn a_private_chat_belongs_to_its_own_id_unless_a_user_is_named() {
-        assert_eq!(user(42, None), 42);
-        assert_eq!(user(-1001, Some(7)), 7);
-        assert_eq!(user(42, Some(7)), 7);
-    }
-
-    #[test]
-    fn a_project_is_listed_with_everything_under_it() {
-        let projects = projects("/home/u/work:/srv/bot/");
-        assert!(listed(&projects, Path::new("/home/u/work")));
-        assert!(listed(&projects, Path::new("/home/u/work/api")));
-        assert!(listed(&projects, Path::new("/srv/bot")));
-        assert!(!listed(&projects, Path::new("/home/u/workshop")));
-        assert!(!listed(&projects, Path::new("/home/u")));
-        assert!(!listed(&[], Path::new("/home/u/work")));
-    }
-
-    #[test]
-    #[should_panic(expected = "not an absolute directory")]
-    fn a_relative_project_stops_the_process() {
-        projects("/home/u/work:work");
-    }
-
-    #[test]
-    fn guests_are_listed_by_id() {
-        assert_eq!(guests(-1001, "7, 8,9"), [7, 8, 9]);
-    }
-
-    #[test]
-    #[should_panic(expected = "GUEST_IDS has nowhere")]
-    fn guests_of_a_private_chat_stop_the_process() {
-        guests(42, "7");
-    }
-
-    #[test]
-    #[should_panic(expected = "GUEST_IDS in")]
-    fn a_guest_that_is_no_id_stops_the_process() {
-        guests(-1001, "7,alice");
-    }
-
-    #[test]
-    #[should_panic(expected = "USER_ID is needed")]
-    fn a_group_without_a_user_stops_the_process() {
-        user(-1001, None);
+    fn a_directory_belongs_to_the_group_of_the_deepest_project_holding_it() {
+        let listing = |id: i64, projects: &[&str]| Group {
+            id,
+            projects: projects.iter().map(PathBuf::from).collect(),
+            guests: Vec::new(),
+        };
+        let groups = [
+            listing(-1001, &["/home/u/work", "/srv/bot/"]),
+            listing(-1002, &["/home/u/work/api"]),
+        ];
+        let chat = |dir: &str| group(&groups, Path::new(dir)).map(|group| group.id);
+        assert_eq!(chat("/home/u/work"), Some(-1001));
+        assert_eq!(chat("/home/u/work/web"), Some(-1001));
+        assert_eq!(chat("/srv/bot"), Some(-1001));
+        assert_eq!(chat("/home/u/work/api"), Some(-1002));
+        assert_eq!(chat("/home/u/work/api/src"), Some(-1002));
+        assert_eq!(chat("/home/u/workshop"), None);
+        assert_eq!(chat("/home/u"), None);
+        assert!(group(&[], Path::new("/home/u/work")).is_none());
     }
 }
