@@ -61,7 +61,7 @@ without the removed lines between them. The prompt marks the place of a suggesti
 `(suggestion)`, so Claude judges it before applying it. The top of the page lists the
 comments saved, each scrolling the page to its lines on a tap. `Send review` types every
 comment into the session as one prompt, the way a reply from the chat is typed, so a
-guest's review goes behind the reminder and a session waiting on a dialog refuses it.
+guest's review goes inside the guest tag and a session waiting on a dialog refuses it.
 `Add message` beside it opens a sheet for a message, which opens the prompt in place of
 `Review:`, and `Send review` stays below the sheet to send it at once. The
 daemon first posts the prompt quoted under the session's head where the session posts

@@ -1,6 +1,7 @@
 //! The transcript Claude Code writes of a session, the one record of an interruption, of
 //! the order of what a turn said and called, of the context of a session that draws no status line
-//! and of the tokens each call spent, and the conversation a rewound copy starts from.
+//! and of the tokens each call spent and of the prompts since a compaction, and the
+//! conversation a rewound copy starts from.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -390,6 +391,59 @@ pub(super) fn rewind(path: &Path, turn: Option<&str>) -> io::Result<Option<Rewou
     Ok(Some(Rewound { id, prompt }))
 }
 
+/// Whether a prompt since the latest compaction of the conversation in the transcript at
+/// `path` opens with `opening`. The conversation runs back from the last entry of the main
+/// conversation through each entry's parent, since a rewind leaves the entries it went
+/// back past in the file. A compaction's boundary, like the first entry, has no parent.
+/// A transcript Claude Code has yet to write holds none.
+pub(super) fn opened_since_compaction(path: &Path, opening: &str) -> io::Result<bool> {
+    /// The fields of an entry that place it in the conversation.
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Linked<'a> {
+        uuid: Option<&'a str>,
+        parent_uuid: Option<&'a str>,
+        #[serde(default)]
+        is_sidechain: bool,
+        #[serde(rename = "type")]
+        kind: Option<&'a str>,
+    }
+    let text = match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        text => text?,
+    };
+    // A prompt opening with `opening` holds it as JSON writes it.
+    let written = serde_json::to_string(opening)?;
+    let written = written.trim_matches('"');
+    let mut wanted = None;
+    for line in text.lines().rev() {
+        if wanted.is_some_and(|uuid: &str| !line.contains(uuid)) {
+            continue;
+        }
+        let Ok(linked) = serde_json::from_str::<Linked>(line) else {
+            continue;
+        };
+        if linked.is_sidechain
+            || linked.uuid.is_none()
+            || wanted.is_some_and(|uuid| linked.uuid != Some(uuid))
+        {
+            continue;
+        }
+        if linked.kind == Some("user")
+            && line.contains(written)
+            && serde_json::from_str::<Value>(line)
+                .is_ok_and(|entry| said(&entry).starts_with(opening))
+        {
+            return Ok(true);
+        }
+        let Some(parent) = linked.parent_uuid else {
+            return Ok(false);
+        };
+        wanted = Some(parent);
+    }
+    Ok(false)
+}
+
 /// The text of a user entry, which is a string or a list of blocks.
 fn said(entry: &Value) -> String {
     let content = &entry["message"]["content"];
@@ -557,6 +611,55 @@ mod tests {
         writeln!(file, "{}", thinking("b")).expect("a line");
         transcript.ended();
         assert_eq!(transcript.recorded(), [], "a turn's blocks end with it");
+    }
+
+    /// Only a prompt on the conversation's chain since its latest compaction counts. The
+    /// summary that opens the conversation after a compaction counts for none, even when
+    /// it quotes the prompt, and so does a prompt a rewind went back past.
+    #[test]
+    fn a_prompt_counts_while_the_conversation_holds_it() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("s.jsonl");
+        let opened = || opened_since_compaction(&path, "<rules>").expect("a transcript");
+        assert!(!opened(), "a transcript yet to be written");
+        let append = |entry: serde_json::Value| {
+            let mut file = OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&path)
+                .expect("the transcript");
+            writeln!(file, "{entry}").expect("a line");
+        };
+        let user = |uuid: &str, parent: Option<&str>, content: serde_json::Value| {
+            json!({"type": "user", "uuid": uuid, "parentUuid": parent,
+                "message": {"content": content}})
+        };
+        append(user("a", None, json!("<rules> first")));
+        append(json!({"type": "assistant", "uuid": "b", "parentUuid": "a"}));
+        assert!(opened());
+        append(
+            json!({"type": "system", "subtype": "compact_boundary", "uuid": "c",
+            "parentUuid": null, "logicalParentUuid": "b"}),
+        );
+        append(user(
+            "d",
+            Some("c"),
+            json!("This session is being continued.\n<rules> first"),
+        ));
+        append(user("e", Some("d"), json!("next")));
+        assert!(!opened(), "a compaction");
+        append(user(
+            "f",
+            Some("e"),
+            json!([{"type": "text", "text": "<rules> again"}]),
+        ));
+        assert!(opened());
+        append(user("g", Some("e"), json!("rewound")));
+        assert!(!opened(), "a rewind");
+        let mut side = user("h", Some("g"), json!("<rules> to a subagent"));
+        side["isSidechain"] = json!(true);
+        append(side);
+        assert!(!opened(), "a subagent's conversation");
     }
 
     /// The entries of the copy rewinding `lines` to `turn` makes, by their uuids, and the

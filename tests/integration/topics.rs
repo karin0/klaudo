@@ -1334,8 +1334,8 @@ fn a_rewound_copy_resumes_from_the_end_of_a_turn() {
         typed(
             "u3",
             "p3aaaaaa-3",
-            "<system-reminder>\nA guest sent the prompt below.\n</system-reminder>\n\
-             <guest>\nu3 *said*\n</guest>"
+            "<system-reminder>\nEach prompt inside a guest tag was sent by a guest.\n\
+             </system-reminder>\n<guest name=\"Alice\">\nu3 *said*\n</guest>"
                 .to_owned(),
         ),
     ];

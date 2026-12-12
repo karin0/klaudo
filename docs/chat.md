@@ -186,20 +186,25 @@ and the guests in `GUEST_IDS`, in `CHAT_ID` alone. A guest reaches only the sess
 directories inside `CHAT_PROJECTS`, whichever message, anchor, menu or button names them,
 and is answered `that project is not open to guests` otherwise. Whoever can type into a
 terminal can do as much as its shell, so the grant itself, who and which projects, is the
-boundary. Within it, the daemon types each guest's text inside `<guest>`, behind a
-`<system-reminder>` that names the guest, says how to address them, and limits Claude to
-routine development in the session's directory, away from the files outside it other than
-the toolchain's and the files the guest sent with the prompt, the system's state and the
-local network. Each `@` a guest writes reaches the terminal as `&#64;`, since Claude Code
-would attach the file it names before Claude reads the reminder. A guest's `/compact` and
-`/branch` are typed as they were sent, since compacting and branching are routine work.
-Either with arguments follows the reminder, since instructions to `/compact` would write
-the summary every later turn reads, and `/branch @` is refused to them. Their other slash
-commands follow the reminder, so Claude Code reads them as text, which keeps `/model`,
-`/permissions` and the like out of a guest's reach. `/attach` would hand over the
+boundary. Within it, the daemon types each guest's text inside a `<guest>` tag that names
+the guest and lists the files they sent with it. The rules for guests, a
+`<system-reminder>` that says how to address a guest and limits Claude to routine
+development in the session's directory, away from the files outside it other than the
+toolchain's and the ones a tag lists, the system's state and the local network, go
+before the tag whenever the conversation in the session's transcript, which a rewind
+cuts back, holds no prompt opening with them since its latest compaction. A prompt typed just before an automatic compaction carries the tag
+alone, so the rules ask every summary to keep them verbatim, which the summaries of
+compactions after guests' prompts have done even without that request. Each `@` a guest
+writes reaches the terminal as `&#64;`, since Claude Code would attach the file it names
+before Claude reads the rules. A guest's `/compact` and `/branch` are typed as they were
+sent, since compacting and branching are routine work. Either with arguments goes inside
+the tag, since instructions to `/compact` would write the summary every later turn reads,
+and `/branch @` is refused to them. Their other slash commands go inside the tag, so
+Claude Code reads them as text, which keeps `/model`, `/permissions` and the like out of
+a guest's reach. `/attach` would hand over the
 terminal itself, and `/issues` runs a program with the daemon's own access, so a guest's
 menu leaves them out and the daemon refuses them to guests.
 
-`GUEST_PUSH`, set to `1`, adds to the reminder that Claude may create commits and
+`GUEST_PUSH`, set to `1`, adds to the rules that Claude may create commits and
 push them for a guest. Telegram gives no email, so Claude asks the guest for the name
 and email that a `Co-Authored-By` trailer on each of their commits credits.

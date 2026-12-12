@@ -352,16 +352,12 @@ fn files_sent_in_the_chat_are_typed_as_their_paths() {
         || typed().len() > prompt.len(),
         "the guest's photo was never typed",
     );
-    let reminded = &typed()[prompt.len()..];
+    let guested = &typed()[prompt.len()..];
     assert!(
-        reminded.contains(&format!(
-            "dependencies and their caches, and reading the files the guest sent: {path}. DO NOT"
+        guested.ends_with(&format!(
+            "<guest name=\"Alice &quot;Al&quot; Liddell\" files=\"{path}\">\n`{path}`\n</guest>"
         )),
-        "{reminded}"
-    );
-    assert!(
-        reminded.ends_with(&format!("<guest>\n`{path}`\n</guest>")),
-        "{reminded}"
+        "{guested}"
     );
     drop(daemon);
     let mut session = session;

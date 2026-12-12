@@ -149,6 +149,7 @@ pub fn guested(root: &Path, pid: u32) -> Daemon {
             "pane": {"server": root.join("tmux.sock"), "id": "%1"},
             "idle_since": now() * 1000,
             "trail": {"prompt": "", "last": null},
+            "transcript": root.join(format!("{id}.jsonl")),
         })
     };
     seed_state(
