@@ -98,7 +98,10 @@ impl Pane {
         // key table, where it ends the mode and submits nothing. Leaving the mode is a
         // no-op on a pane that is in none.
         run(self.tmux().args(["copy-mode", "-q", "-t", &self.id]))?;
-        for piece in pieces(text) {
+        // Claude Code takes an Enter right after a backslash as a newline in the
+        // backslash's place, and trims the space that keeps them apart off the prompt.
+        let spacer = text.ends_with('\\').then_some(" ");
+        for piece in pieces(text).into_iter().chain(spacer) {
             self.paste(piece)?;
         }
         run(self.tmux().args(["send-keys", "-t", &self.id, "Enter"]))
@@ -393,11 +396,12 @@ mod tests {
         assert!(!pane.holds(std::process::id()));
     }
 
-    /// The pane reads one line and writes it back, so what it shows says the Enter
-    /// submitted rather than only that the text arrived.
-    #[test]
-    fn a_reply_submits_in_a_pane_the_reader_left_in_copy_mode() {
-        let socket = std::env::temp_dir().join(format!("klaudo-test-{}", std::process::id()));
+    /// The line a pane running `sh` reads once `deliver` types `text` into it, which says
+    /// the Enter submitted rather than only that the text arrived. The pane starts in copy
+    /// mode, as a reader scrolling back leaves it.
+    fn read_back(name: &str, text: &str) -> String {
+        let socket =
+            std::env::temp_dir().join(format!("klaudo-test-{}-{name}", std::process::id()));
         let tmux = |args: &[&str]| {
             let output = Command::new("tmux")
                 .arg("-S")
@@ -418,28 +422,35 @@ mod tests {
             "probe",
             "sh",
             "-c",
-            "read line; printf 'read %s' \"$line\"; sleep 30",
+            "IFS= read -r line; printf 'read[%s]\\n' \"$line\"; sleep 30",
         ]);
         let id = tmux(&["display-message", "-p", "-t", "probe", "#{pane_id}"]);
         tmux(&["copy-mode", "-t", "probe"]);
         let pane = Pane::new(&socket.to_string_lossy(), &id);
 
-        let delivered = pane.deliver("scrolled away");
+        let delivered = pane.deliver(text);
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let mut screen = String::new();
-        while std::time::Instant::now() < deadline {
-            screen = pane.screen().unwrap_or_default();
-            if screen.contains("read scrolled away") {
-                break;
-            }
+        let mut read = None;
+        while read.is_none() && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
+            read = pane.screen().and_then(|screen| {
+                let (_, rest) = screen.split_once("read[")?;
+                Some(rest.rsplit_once(']')?.0.to_owned())
+            });
         }
         tmux(&["kill-server"]);
         delivered.expect("delivered");
-        assert!(
-            screen.contains("read scrolled away"),
-            "screen reads {screen:?}"
-        );
+        read.expect("the pane read a line")
+    }
+
+    #[test]
+    fn a_reply_submits_in_a_pane_the_reader_left_in_copy_mode() {
+        assert_eq!(read_back("copy-mode", "scrolled away"), "scrolled away");
+    }
+
+    #[test]
+    fn a_space_keeps_a_trailing_backslash_from_the_enter() {
+        assert_eq!(read_back("backslash", "a path\\"), "a path\\ ");
     }
 }
