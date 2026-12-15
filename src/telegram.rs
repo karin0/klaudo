@@ -2,16 +2,16 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kuriero::{
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use telegrafo::{
     AnswerCallbackQuery, BotCommand, Button, ChatAction, Client, CommandScope, Content,
     CreateForumTopic, DeleteMessage, EditMessageText, GetChat, GetFile, GetMe, Keyboard, Message,
     Method, ParseMode, Reaction, ReplyMarkup, ReplyParameters, RichInput, SendChatAction,
     SendMessage, SendRichMessage, Sent, SetMessageReaction, SetMyCommands, Update, User,
 };
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use ureq::unversioned::multipart::{Form, Part};
 
 use crate::config::{Group, config};
@@ -513,7 +513,7 @@ fn bot_commands<'a>(commands: &[(&'a str, &'a str)]) -> Vec<BotCommand<'a>> {
 }
 
 /// A call that failed on every attempt worth making costs its message alone.
-fn logged<R>(method: &str, result: Result<R, kuriero::Error>) -> Option<R> {
+fn logged<R>(method: &str, result: Result<R, telegrafo::Error>) -> Option<R> {
     result
         .inspect_err(|error| log::error!("{method}: {error}"))
         .ok()

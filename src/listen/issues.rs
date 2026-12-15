@@ -1,6 +1,6 @@
 //! `/issues`: the issues of a project, listed or filed by a program the config names.
 
-use kuriero::Message;
+use telegrafo::Message;
 
 use crate::hook;
 use crate::telegram::{Place, Sound};

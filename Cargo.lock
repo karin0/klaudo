@@ -600,13 +600,13 @@ dependencies = [
  "hyper",
  "hyper-util",
  "krr-logger",
- "kuriero",
  "libc",
  "log",
  "pulldown-cmark",
  "ring",
  "serde",
  "serde_json",
+ "telegrafo",
  "tempfile",
  "tokio",
  "toml",
@@ -623,17 +623,6 @@ dependencies = [
  "jiff",
  "log",
  "systemd-journal-logger",
-]
-
-[[package]]
-name = "kuriero"
-version = "0.1.0"
-source = "git+https://github.com/karin0/kuriero.git?branch=main#18335026af3d242d3df5c2a55410547e42827a21"
-dependencies = [
- "log",
- "serde",
- "serde_json",
- "ureq",
 ]
 
 [[package]]
@@ -1028,6 +1017,17 @@ checksum = "7266304d24ca5a4b230545fc558c80e18bd3e1d2eb1be149b6bcd04398d3e79c"
 dependencies = [
  "log",
  "rustix",
+]
+
+[[package]]
+name = "telegrafo"
+version = "0.1.0"
+source = "git+https://github.com/karin0/telegrafo.git?branch=main#b7e87dbfb2c93ece3c742c63737ee30227e31946"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

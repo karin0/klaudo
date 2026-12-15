@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kuriero::{CallbackQuery, Entity, Message, RichText, User};
+use telegrafo::{CallbackQuery, Entity, Message, RichText, User};
 
 use crate::hook;
 use crate::telegram::{Admitted, Place, Sound};

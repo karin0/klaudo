@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use kuriero::Message;
+use telegrafo::Message;
 
 use crate::telegram::Admitted;
 

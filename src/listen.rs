@@ -26,9 +26,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kuriero::{CallbackQuery, Message, User};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use telegrafo::{CallbackQuery, Message, User};
 
 use crate::config::config;
 use crate::hook::{self, Event};

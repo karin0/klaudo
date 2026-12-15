@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use kuriero::Message;
+use telegrafo::Message;
 
 use crate::changes;
 use crate::hook;

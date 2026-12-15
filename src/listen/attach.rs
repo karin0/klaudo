@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use kuriero::Message;
+use telegrafo::Message;
 
 use crate::telegram::{Admitted, Place};
 use crate::tmux::{Pane, Start};

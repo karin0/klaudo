@@ -1,6 +1,6 @@
 //! A conversation copied up to the end of one of its turns, which `/rewind` makes.
 
-use kuriero::Message;
+use telegrafo::Message;
 
 use crate::hook;
 use crate::telegram::{Admitted, Sound};

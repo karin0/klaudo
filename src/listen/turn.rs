@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::changes::{self, Start, Summary};
 use crate::hook::{self, Event, Produced, Tool};
-use kuriero::Message;
+use telegrafo::Message;
 
 use crate::telegram::{self, Admitted, Guest, MAX_BLOCKS, MAX_BYTES, Place, Post, Sound};
 use crate::web::Links;
