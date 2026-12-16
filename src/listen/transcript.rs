@@ -1,7 +1,7 @@
 //! The transcript Claude Code writes of a session, the one record of an interruption, of
-//! the order of what a turn said and called, of the context of a session that draws no status line
-//! and of the tokens each call spent and of the prompts since a compaction, and the
-//! conversation a rewound copy starts from.
+//! the order of what a turn said and called, of the queued prompts a turn took in, of the
+//! context of a session that draws no status line and of the tokens each call spent and of
+//! the prompts since a compaction, and the conversation a rewound copy starts from.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -38,6 +38,13 @@ pub(super) struct Transcript {
     /// What the main conversation recorded of the running turn and the caller has yet to
     /// take, in order.
     blocks: Vec<Block>,
+    /// The prompts that went into the running turn from Claude Code's queue, which no
+    /// hook reports, since the caller last took them.
+    absorbed: Vec<String>,
+    /// The text of each user entry since the caller last took them, which holds the
+    /// prompts that opened a turn. Claude Code may run several queued prompts as one turn,
+    /// whose hooks carry only the last one's id.
+    opened: Vec<String>,
 }
 
 /// A block of an assistant message of the main conversation. A message holds text,
@@ -100,6 +107,8 @@ impl Transcript {
             spent: Spent::Nothing,
             closed: false,
             blocks: Vec::new(),
+            absorbed: Vec::new(),
+            opened: Vec::new(),
         }
     }
 
@@ -139,6 +148,18 @@ impl Transcript {
         std::mem::take(&mut self.blocks)
     }
 
+    /// The prompts that went into the running turn since the last call.
+    pub(super) fn absorbed(&mut self) -> Vec<String> {
+        self.read();
+        std::mem::take(&mut self.absorbed)
+    }
+
+    /// The user entries written since the last call, prompts that opened a turn among them.
+    pub(super) fn opened(&mut self) -> Vec<String> {
+        self.read();
+        std::mem::take(&mut self.opened)
+    }
+
     /// The turn has ended, so the next call starts another.
     pub(super) fn ended(&mut self) {
         self.read();
@@ -165,6 +186,7 @@ impl Transcript {
             .any(|entry| entry["subtype"] == "stop_hook_summary" && !before(entry, self.since));
         for entry in &appended {
             self.record(entry);
+            self.took_in(entry);
         }
         for subagent in subagents(&self.path) {
             let tail = self.subagents.entry(subagent.clone()).or_default();
@@ -202,6 +224,19 @@ impl Transcript {
                 _ => continue,
             };
             self.blocks.push(recorded);
+        }
+    }
+
+    fn took_in(&mut self, entry: &Value) {
+        if entry["isSidechain"] == true {
+            return;
+        }
+        if entry["type"] == "queue-operation" && entry["reason"] == "absorbed_mid_turn" {
+            self.absorbed
+                .extend(entry["content"].as_str().map(str::to_owned));
+        } else if entry["type"] == "user" {
+            self.opened
+                .extend(entry["message"]["content"].as_str().map(str::to_owned));
         }
     }
 }
@@ -611,6 +646,31 @@ mod tests {
         writeln!(file, "{}", thinking("b")).expect("a line");
         transcript.ended();
         assert_eq!(transcript.recorded(), [], "a turn's blocks end with it");
+    }
+
+    #[test]
+    fn the_queued_prompts_a_turn_took_in_are_taken_once() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let path = directory.path().join("transcript.jsonl");
+        let mut file = File::create(&path).expect("a transcript");
+        let mut transcript = Transcript::new(path);
+        let user = |content: Value| json!({"type": "user", "message": {"content": content}});
+        let mut side = user(json!("to a subagent"));
+        side["isSidechain"] = json!(true);
+        for entry in [
+            json!({"type": "queue-operation", "operation": "enqueue", "content": "more"}),
+            json!({"type": "queue-operation", "operation": "remove",
+                "reason": "absorbed_mid_turn", "content": "more"}),
+            user(json!([{"type": "tool_result", "content": "ok"}])),
+            side,
+            user(json!("next")),
+        ] {
+            writeln!(file, "{entry}").expect("a line");
+        }
+        assert_eq!(transcript.absorbed(), ["more"]);
+        assert_eq!(transcript.opened(), ["next"]);
+        assert_eq!(transcript.absorbed(), Vec::<String>::new(), "taken once");
+        assert_eq!(transcript.opened(), Vec::<String>::new(), "taken once");
     }
 
     /// Only a prompt on the conversation's chain since its latest compaction counts. The

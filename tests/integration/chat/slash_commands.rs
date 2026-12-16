@@ -259,6 +259,56 @@ fn a_compacting_command_types_compact_once_the_skill_answers() {
     let _ = session.wait();
 }
 
+/// A prompt submitted while the skill runs may go into the skill's turn, or open one
+/// turn together with another, which only the transcript records, and then waits for no
+/// turn of its own ahead of the compaction.
+#[test]
+fn a_prompt_claude_code_took_in_holds_no_compaction_back() {
+    let prompt = |text: &str| json!({"hook_event_name": "UserPromptSubmit", "prompt": text});
+    let absorbed = json!({"type": "queue-operation", "operation": "remove",
+        "reason": "absorbed_mid_turn", "content": "more"});
+    let opened = |text: &str| json!({"type": "user", "message": {"content": text}});
+    let together = json!({"hook_event_name": "Stop", "prompt_id": "p2",
+        "last_assistant_message": "both done"});
+    let cases = [
+        (
+            vec![submitted(), prompt("more"), ending("Stop")],
+            vec![absorbed],
+        ),
+        (
+            vec![
+                submitted(),
+                prompt("a"),
+                prompt("b"),
+                ending("Stop"),
+                together,
+            ],
+            vec![opened("a"), opened("b")],
+        ),
+    ];
+    for (later, transcribed) in cases {
+        let (temporary, _calls, _chat, mut session, daemon) =
+            compacting("/sync_compact@klaudo_bot", &later);
+        let root = temporary.path();
+        go(root, 0..1);
+        std::thread::sleep(GRACE);
+        let lines = transcribed
+            .iter()
+            .map(|entry| format!("{entry}\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        std::fs::write(root.join("0123456789abcdef.jsonl"), lines).expect("a transcript");
+        go(root, 1..later.len());
+        wait_for(
+            || typed(root).ends_with("/compact"),
+            "/compact was never typed",
+        );
+        drop(daemon);
+        let _ = session.kill();
+        let _ = session.wait();
+    }
+}
+
 /// A name in `compact_after` that no skill of the menu has stops the daemon at start,
 /// before it binds the socket a hook would leave its event at.
 #[test]

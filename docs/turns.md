@@ -4,8 +4,11 @@ A turn opens with its prompt, quoted and silent, and every later message of the 
 replies to it, so the chat reads as a thread per turn. A prompt Klaŭdo typed is already
 in the chat as the message that asked for it, and its turn threads under that one. A
 prompt submitted in the terminal during a turn is posted at once and queued, and the next
-turn takes the oldest queued message. Editing a queued message in the terminal tells no
-hook, so the pairing is by position and can attach a turn to the wrong prompt.
+turn takes the oldest queued message. Claude Code may instead take queued prompts into the
+running turn, or run several as one turn, and only the transcript records either, so the
+daemon drops from its queue each prompt the transcript shows taken in, matched by its
+text. Editing a queued message in the terminal tells no hook, so the pairing is by
+position and can attach a turn to the wrong prompt.
 
 Every message opens with the directory Claude Code files the session's transcript under,
 then `session/prompt` shortened to eight characters each. That line is the address a

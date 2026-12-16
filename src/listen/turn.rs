@@ -309,12 +309,12 @@ impl Ask {
     }
 }
 
-/// A prompt submitted while a turn was running, waiting for its own turn to begin.
-#[derive(Clone, Copy)]
+/// A prompt submitted while a turn was running, waiting for the turn that takes it in.
 pub(super) struct Queued {
     thread: Thread,
     /// Whether the daemon types `/compact` once that turn ends with an answer.
     compacts: bool,
+    prompt: String,
 }
 
 /// One turn, from the event that started it to its Stop.
@@ -380,7 +380,7 @@ impl Turn {
         self.start.as_ref().map(|start| start.head.clone())
     }
 
-    fn new(prompt_id: String, queued: Queued, dir: &Path) -> Self {
+    fn new(prompt_id: String, queued: &Queued, dir: &Path) -> Self {
         Self {
             start: changes::start(dir),
             segment: Some(Segment::new()),
@@ -510,6 +510,9 @@ impl Machine {
         let running = session.turn.is_some();
         if !running {
             session.queued.clear();
+            if let Some(transcript) = &mut session.transcript {
+                transcript.opened();
+            }
         }
         let typed = pair(
             &mut session.asked,
@@ -522,6 +525,7 @@ impl Machine {
             Queued {
                 thread: ask.thread(),
                 compacts: ask.compacts,
+                prompt: ask.text,
             }
         } else {
             // A prompt that starts its turn at once reports that turn's id; a
@@ -544,6 +548,7 @@ impl Machine {
             Queued {
                 thread,
                 compacts: false,
+                prompt: event.prompt.clone().unwrap_or_default(),
             }
         };
         let Some(session) = self.sessions.get_mut(id) else {
@@ -559,7 +564,7 @@ impl Machine {
         } else {
             session.turn = Some(Turn::new(
                 event.prompt_id.clone().unwrap_or_default(),
-                queued,
+                &queued,
                 &session.dir,
             ));
         }
@@ -587,14 +592,24 @@ impl Machine {
             return false;
         };
         let place = session.home(&self.telegram);
-        let queued = session.queued.pop_front().unwrap_or(Queued {
+        let mut queued = session.queued.pop_front().unwrap_or(Queued {
             thread: Thread {
                 place,
                 prompt: None,
             },
             compacts: false,
+            prompt: String::new(),
         });
-        session.turn = Some(Turn::new(named.to_owned(), queued, &session.dir));
+        // The prompts queued behind a turn may open the next one together, the one just
+        // taken among them.
+        if let Some(transcript) = &mut session.transcript {
+            let mut opened = transcript.opened();
+            if let Some(at) = opened.iter().position(|prompt| *prompt == queued.prompt) {
+                opened.remove(at);
+            }
+            queued.compacts |= unqueue(&mut session.queued, &opened);
+        }
+        session.turn = Some(Turn::new(named.to_owned(), &queued, &session.dir));
         true
     }
 
@@ -1026,6 +1041,11 @@ impl Machine {
         let Some(session) = self.sessions.get_mut(id) else {
             return;
         };
+        let absorbed = session
+            .transcript
+            .as_mut()
+            .map_or_else(Vec::new, Transcript::absorbed);
+        let compacts = unqueue(&mut session.queued, &absorbed);
         let Some(turn) = session.turn.take() else {
             return;
         };
@@ -1047,7 +1067,7 @@ impl Machine {
         let stopped = event.hook_event_name == "Stop";
         if !stopped {
             session.compact = None;
-        } else if turn.compacts {
+        } else if turn.compacts || compacts {
             session.compact = Some(turn.thread);
         }
         let closing = Closing {
@@ -1696,6 +1716,18 @@ fn counted(summary: &Summary) -> String {
         summary.added,
         summary.removed
     )
+}
+
+/// Takes each prompt Claude Code took in, by its text, out of `queued`, and whether one of
+/// them asked for a compaction.
+fn unqueue(queued: &mut VecDeque<Queued>, taken: &[String]) -> bool {
+    let mut compacts = false;
+    for prompt in taken {
+        if let Some(at) = queued.iter().position(|queued| queued.prompt == *prompt) {
+            compacts |= queued.remove(at).is_some_and(|queued| queued.compacts);
+        }
+    }
+    compacts
 }
 
 /// What the daemon typed as a prompt, when the daemon is the one that typed it.
