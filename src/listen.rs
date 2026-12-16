@@ -449,7 +449,7 @@ struct Session {
 }
 
 /// What a `/resume` menu shows of a session and leads back to: the start of its latest
-/// prompt, and where its conversation stands in the chat.
+/// prompt, and where it stands in the chat.
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Trail {
     prompt: String,
@@ -466,7 +466,7 @@ struct Own {
     left: Place,
 }
 
-/// The last message of a conversation, the session's own or one the daemon typed into
+/// The last message of a session, its own or one the daemon typed into
 /// it, and when it was left. This is how recent a session is everywhere sessions are
 /// ordered. A session new to the daemon starts out with no message, where `starting`
 /// places it.
@@ -498,7 +498,7 @@ impl Last {
 impl Trail {
     /// Where the session posts between turns, and so where a message replying to
     /// nothing finds it: its project's `chat`, in the topic its last message there went
-    /// to, so a topic stays one conversation across the turns the terminal starts.
+    /// to, so a session stays in one topic across the turns the terminal starts.
     fn home(&self, chat: i64) -> Place {
         let topic = self
             .last
@@ -506,7 +506,7 @@ impl Trail {
         Place { chat, topic }
     }
 
-    /// How recent the conversation is in `place`: one with a message there is ahead of
+    /// How recent the session is in `place`: one with a message there is ahead of
     /// every one without, and either kind is ordered by when it got there.
     fn recency(&self, place: Place) -> Option<(bool, u64)> {
         self.last
@@ -514,7 +514,7 @@ impl Trail {
             .map(|last| (last.message.is_some(), last.at))
     }
 
-    /// Where the conversation stands for its project, and since when: the place of its
+    /// Where the session stands for its project, and since when: the place of its
     /// last message, or the place it left while it is in a topic of its own.
     fn standing(&self) -> Option<(Place, u64)> {
         let last = self.last?;
@@ -717,7 +717,7 @@ struct Opening {
     dir: PathBuf,
     /// What the window runs. The ask waits for the session the window resumes, for the
     /// next session to start in the window's pane where it runs a branch, and for the
-    /// next session to start in `dir` where it runs a new conversation.
+    /// next session to start in `dir` where it runs a new one.
     start: Start,
     pane: Pane,
     ask: Awaiting,
@@ -818,7 +818,7 @@ impl Machine {
         let id = event.session_id.clone();
         // An ending changes nothing the session is remembered by, and a session the
         // daemon never heard from before its end has nothing to remember.
-        // A process going on with another conversation ends the session ahead of the next
+        // A process going on with another session ends the current one ahead of the next
         // one's start, which still needs it in the pane to tell a branch's origin, so that
         // start ends it.
         if event.hook_event_name == "SessionEnd" {
@@ -847,7 +847,7 @@ impl Machine {
                     session.trail.last = Some(Last::now(self.starting(&session.dir), None));
                 }
             } else {
-                // A conversation opened from the chat belongs where it was asked for.
+                // A session opened from the chat belongs where it was asked for.
                 let opening = self
                     .waiting(&id, &session.dir, session.pane.as_ref())
                     .first()
@@ -1266,7 +1266,7 @@ impl Machine {
     }
 
     /// Ends every other session of the pane session `id` started in, since a pane runs
-    /// one conversation at a time.
+    /// one session at a time.
     fn replaced(&mut self, id: &str) {
         let pane = self.sessions[id].pane.clone();
         let left: Vec<String> = self

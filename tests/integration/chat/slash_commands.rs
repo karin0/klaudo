@@ -30,7 +30,7 @@ fn the_commands_are_listed_for_the_user_in_both_chats_and_for_each_guest_in_the_
             .to_string()
             .contains(r#""command":"attach""#)
     }));
-    // A guest branches a conversation as the user does.
+    // A guest branches a session as the user does.
     assert!(menus.iter().all(|menu| {
         menu["commands"]
             .to_string()

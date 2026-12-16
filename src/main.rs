@@ -141,7 +141,7 @@ fn hook(event: &Event, raw: &[u8]) {
         // A subagent's text stays out of the chat.
         "MessageDisplay" if event.agent_id.is_some() => {}
         // Nothing here is a message on its own. `SessionStart` says the session is
-        // ready for input, which is what a conversation opened from the chat waits for,
+        // ready for input, which is what a session opened from the chat waits for,
         // `SessionEnd` that a reply to it now resumes it, a tool call is a line of the
         // run the daemon is drafting, and a delta is a fragment of the message the
         // daemon assembles from them, and `PreCompact` that a `/compact` the daemon

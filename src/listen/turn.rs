@@ -40,7 +40,7 @@ const TYPING: Duration = Duration::from_secs(4);
 const SETTLE: Duration = Duration::from_millis(100);
 /// What `/stop` or `/background` reaching a session without a running turn is answered
 /// with.
-const NOTHING_RUNS: &str = "no turn is running in that conversation";
+const NOTHING_RUNS: &str = "no turn is running in that session";
 /// How long a turn sent Escape has to show up interrupted in its transcript before the
 /// chat hears that it did not stop.
 const STOP_WAIT: Duration = Duration::from_secs(5);

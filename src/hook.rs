@@ -88,10 +88,10 @@ pub struct Event {
     pub trigger: Option<String>,
     #[serde(default)]
     pub compact_summary: Option<String>,
-    /// How a session started, `fork` for a branch `/branch` made of another conversation.
+    /// How a session started, `fork` for a branch `/branch` made of another session.
     #[serde(default)]
     pub source: Option<String>,
-    /// The name Claude Code gave the conversation.
+    /// The name Claude Code gave the session.
     #[serde(default)]
     pub session_title: Option<String>,
     /// The background tasks still running, such as a subagent, which `Stop` lists.
@@ -132,7 +132,7 @@ impl Event {
             .map(Path::to_path_buf)
     }
 
-    /// Whether the session ended for its process to go on with another conversation, as
+    /// Whether the session ended for its process to go on with another session, as
     /// `/branch` and `/resume` make it. `reason` stays among the unread fields, which a
     /// failure report shows whole.
     pub fn switched(&self) -> bool {

@@ -24,6 +24,14 @@ and section. They run the daemon and the hook against the stand-in Telegram serv
 would compile `common.rs` into each, where the helpers a file leaves unused fail the
 build as dead code.
 
+## Terms
+
+In the code, the documents and the chat, a session is one Claude Code session, known by
+its id, and its conversation is the history its transcript records. A message reaches a
+session, and a turn, a terminal, a window and a topic belong to a session. A resume keeps
+a session's conversation, and `/branch` and `/rewind` copy it into a new session, so
+"conversation" stands only for that history, such as what a compaction shortens.
+
 ## Checks
 
 `./check.sh` runs every check and the release build. `pnpm -C web dev` serves the

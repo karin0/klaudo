@@ -1,4 +1,4 @@
-# Topics and conversations
+# Topics and sessions
 
 A private chat is split into topics once topic mode is on for the bot in BotFather, and
 a group is when it is a forum. In a private chat in topic mode, a message sent outside
@@ -11,7 +11,7 @@ is off.
 
 A session is in its project's chat, in the topic its last message went to. A session
 that has not posted there yet takes the topic of the most recent session of its project,
-so a conversation restarted in a project stays in its topic. In a chat split into
+so a new session of a project stays in its topic. In a chat split into
 topics, a session new to the daemon that no message from the chat started, in a project
 with no session standing in a topic, opens a topic named after the project's directory,
 which the project's later sessions inherit. A session that stood outside every topic of
@@ -31,7 +31,7 @@ reads only a path from `~` or `/` as a directory, and opens a window there runni
 `claude --resume --fork-session`, while the session it branched from goes on in its own
 terminal. A branch made in the terminal stays in the topic of the session it branched
 from. A session in a topic opened for it still counts toward the topic it left, so a new
-session of its project goes there, and each topic keeps one conversation. In a group,
+session of its project goes there, and a topic opened for a session stays its own. In a group,
 Telegram lets the bot open a topic only with the `can_manage_topics` right.
 
 `/resume` goes straight to the sessions of the project the message would reach, with a

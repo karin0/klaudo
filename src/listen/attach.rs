@@ -36,10 +36,7 @@ impl Machine {
         self.sweep();
         let address = match self.addressee(place, replied) {
             Ok(Some(address)) if address == NEW => {
-                return self.say(
-                    place,
-                    "a conversation has no terminal before its first prompt",
-                );
+                return self.say(place, "a session has no terminal before its first prompt");
             }
             Ok(Some(address)) => address,
             Ok(None) => return self.say(place, NOTHING_RAN),

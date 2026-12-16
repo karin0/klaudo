@@ -12,11 +12,11 @@ use crate::common::{
     seed_state, started, terminal, typed, wait_for, within,
 };
 
-/// A topic holds its own conversations: a message there reaches only a session whose
+/// A topic holds its own sessions: a message there reaches only a session whose
 /// home is that topic, everything said back goes into the topic it answers, and a turn
 /// the terminal starts follows the session to the topic it last posted in.
 #[test]
-fn a_topic_holds_its_own_conversations() {
+fn a_topic_holds_its_own_sessions() {
     let (temporary, calls, chat) = prepare("topic");
     let root = temporary.path();
     let session = "0123456789abcdef";
@@ -350,10 +350,10 @@ fn a_session_resumed_by_the_chat_outside_every_topic_stays_there() {
     drop(daemon);
 }
 
-/// A conversation opened from a topic belongs to that topic from its first event, even
+/// A session opened from a topic belongs to that topic from its first event, even
 /// where another session of its project posted elsewhere.
 #[test]
-fn a_new_conversation_belongs_to_the_topic_it_was_asked_from() {
+fn a_new_session_belongs_to_the_topic_it_was_asked_from() {
     let (temporary, calls, chat) = prepare("new-topic");
     let root = temporary.path();
     seed_state(
@@ -506,7 +506,7 @@ fn a_topic_resumes_its_latest_session() {
     drop(daemon);
 }
 
-/// A session ending leaves its conversation as recent as it was, so the most recent one
+/// A session ending leaves it as recent as it was, so the most recent one
 /// before either ended stays the latest of its topic.
 #[test]
 fn a_topic_resumes_its_most_recent_session_whichever_ended_last() {
@@ -587,11 +587,11 @@ fn a_topic_message_passes_a_session_that_has_said_nothing() {
     drop(daemon);
 }
 
-/// A message replying to nothing in a topic reaches the session whose conversation left
-/// the topic's last message, whichever session was active since, and a message typed
-/// into a session is the last of its conversation.
+/// A message replying to nothing in a topic reaches the session that left the topic's
+/// last message, whichever session was active since, and a message typed into a session
+/// is the last message of that session.
 #[test]
-fn a_topic_message_reaches_the_conversation_that_left_its_last_message() {
+fn a_topic_message_reaches_the_session_that_left_its_last_message() {
     let (temporary, calls, chat) = prepare("topic-newest");
     let root = temporary.path();
     let seen = now_millis();
@@ -681,7 +681,7 @@ fn a_topic_message_reaches_the_conversation_that_left_its_last_message() {
 /// posts an anchor addressed to it that replies to the last message it left, taking the
 /// menu back.
 #[test]
-fn a_conversation_is_resumed_from_a_menu_of_its_project() {
+fn a_session_is_resumed_from_a_menu_of_its_project() {
     let (temporary, calls, chat) = prepare("resume-menu");
     let root = temporary.path();
     let daemon = daemon(root);
@@ -705,18 +705,18 @@ fn a_conversation_is_resumed_from_a_menu_of_its_project() {
     let sessions = made.last().expect("the sessions");
     assert_eq!(
         sessions.markdown,
-        format!("Resume a conversation in {}:", root.display())
+        format!("Resume a session in {}:", root.display())
     );
     chat.presses(OWNER, sessions, "projects");
     let made = collect(&calls, |call| call.label == "editMessageText");
     let projects = made.last().expect("the projects");
-    assert_eq!(projects.markdown, "Resume a conversation in:");
+    assert_eq!(projects.markdown, "Resume a session in:");
     chat.presses(OWNER, projects, "resume 0");
     let made = collect(&calls, |call| call.label == "editMessageText");
     let menu = made.last().expect("the sessions");
     assert_eq!(
         menu.markdown,
-        format!("Resume a conversation in {}:", root.display())
+        format!("Resume a session in {}:", root.display())
     );
     let buttons: Vec<_> = menu.body["reply_markup"]["inline_keyboard"]
         .as_array()
@@ -842,7 +842,7 @@ fn prompted_in(root: &Path, calls: &Receiver<Call>, sessions: &[&str]) -> Vec<se
 
 /// `/split` moves the session a message reaches to a topic opened for it alone, named
 /// after its latest prompt, while a new session of its project still takes the topic the
-/// project's conversations are in, however many times the session was split.
+/// project's sessions are in, however many times the session was split.
 #[test]
 fn a_split_session_goes_to_a_topic_of_its_own() {
     let (temporary, calls, chat) = prepare("split");
@@ -1077,7 +1077,7 @@ fn a_branch_typed_in_the_terminal_stays_in_its_topic() {
     let _ = session.wait();
 }
 
-/// A branch of a project whose conversations are outside every topic stays there with
+/// A branch of a project whose sessions are outside every topic stays there with
 /// them.
 #[test]
 fn a_branch_outside_every_topic_stays_there() {

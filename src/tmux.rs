@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::process::stat;
 
-/// The tmux session that holds the windows the daemon opens for conversations started
+/// The tmux session that holds the windows the daemon opens for sessions started
 /// from the chat, so one `tmux attach -t klaudo` reaches all of them.
 const OWNED_SESSION: &str = "klaudo";
 /// Named rather than the default buffer, so a paste the daemon issues cannot consume
@@ -206,7 +206,7 @@ impl Pane {
     }
 }
 
-/// The conversation a window opens: a new one, the session an id names, or a branch of
+/// The session a window opens: a new one, the session an id names, or a branch of
 /// that session under the name given, which leaves the session itself to whatever runs it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Start {

@@ -129,7 +129,7 @@ fn a_session_is_reached_from_the_chat_of_its_directory_alone() {
     drop(daemon);
 }
 
-/// A reply typed into a running session is the last message of its conversation, so the
+/// A reply typed into a running session is the last message of that session, so the
 /// next message replying to nothing follows it there, past a session that posted later
 /// and was active later.
 #[test]

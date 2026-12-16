@@ -53,7 +53,7 @@ const FILE_MAX: u64 = 1 << 20;
 const SIGNED_MAX: u64 = 6 * 60 * 60;
 /// The Ed25519 key, in hex, Telegram signs the `initData` of every Mini App with.
 const TELEGRAM_KEY: &str = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
-const OUTSIDE: &str = "that conversation runs outside tmux, where nothing can be typed into it";
+const OUTSIDE: &str = "that session runs outside tmux, where nothing can be typed into it";
 
 /// Who opened the page, and on which session.
 #[derive(Clone)]

@@ -102,20 +102,20 @@ resumed first. A photo or a file sent in the chat reaches the session as its pat
 
 | Command | Action |
 | --- | --- |
-| `/new [directory]` | Open a conversation in a directory, or pick one from a menu. |
-| `/clear` | Open a conversation in the project of the one it replies to. |
-| `/resume` | Resume a recent conversation and move it here. |
+| `/new [directory]` | Open a session in a directory, or pick one from a menu. |
+| `/clear` | Open a session in the same project. |
+| `/resume` | Resume a recent session and move it here. |
 | `/stop` | Interrupt the running turn or compaction. |
 | `/background` | Move the running shell command into the background. |
-| `/split` | Move the conversation into a topic of its own. |
-| `/branch <directory> [name]` | Branch the conversation into a directory, a path from `~` or `/`. |
-| `/rewind` | Copy the conversation up to the end of the turn it replies to. |
-| `/usage` | Show the plan's limits and the conversation's context. |
+| `/split` | Move the session into a topic of its own. |
+| `/branch <directory> [name]` | Branch the session into a directory, a path from `~` or `/`. |
+| `/rewind` | Copy the conversation up to the end of a turn. |
+| `/usage` | Show the plan's limits and the session's context. |
 | `/diff [directory]` | Link the unpushed changes for review. |
 | `/issues [text]` | List the project's issues, or file the text as one. |
-| `/attach` | Open the conversation's terminal on another device. |
+| `/attach` | Open the session's terminal on another device. |
 | `/cancel` | Close the reply box an earlier message keeps opening. |
-| `/exit` | End every conversation in a window the bot opened, so each resumes on the Claude Code installed since. |
+| `/exit` | End the session in every window the bot opened, so a reply resumes it on the Claude Code installed since. |
 
 `/compact`, `/branch` without a path, and `/model`, `/effort` and `/rename` with an
 argument reach Claude Code as typed. Any other message starting with a slash reaches

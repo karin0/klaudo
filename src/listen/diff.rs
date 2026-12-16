@@ -1,5 +1,5 @@
 //! `/diff`: a link to the unpushed changes of a working tree, which the review page
-//! shows and the conversation a message would reach takes the review of.
+//! shows and the session a message would reach takes the review of.
 
 use std::path::Path;
 

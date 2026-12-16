@@ -12,7 +12,7 @@ use crate::common::{
 };
 
 /// A reply to a `/new` anchor removes the reply box the anchor opened, once the window
-/// of its conversation opens, so the next message typed reaches that conversation.
+/// of its session opens, so the next message typed reaches that session.
 #[test]
 fn a_reply_to_a_new_anchor_closes_its_reply_box() {
     let (temporary, calls, chat) = prepare("new-unanchor");
@@ -36,7 +36,7 @@ fn a_reply_to_a_new_anchor_closes_its_reply_box() {
     assert_eq!(removal.chat, Some(GROUP));
     assert_eq!(
         removal.markdown.replace('\\', ""),
-        format!("opening a conversation in `{dir}`")
+        format!("opening a session in `{dir}`")
     );
     let log = std::fs::read_to_string(root.join("tmux.log")).expect("the tmux log");
     assert!(log.contains("new-session"), "{log}");
@@ -283,7 +283,7 @@ fn a_session_a_program_runs_gets_no_window() {
     report_as("sdk-py", "SessionEnd", program);
     chat.replies(OWNER, OWNER, "pick it up", &to(program));
     collect(&calls, |call| call.markdown == refusal);
-    // The refused message reached no conversation, so the editor's session is still the
+    // The refused message reached no session, so the editor's session is still the
     // most recent.
     chat.says(OWNER, OWNER, "and then");
     let made = collect(&calls, |call| call.markdown.starts_with('`'));
@@ -306,7 +306,7 @@ fn a_session_a_program_runs_gets_no_window() {
 /// the project of the session the message would reach and then the most recent, and a
 /// press on one rewrites the menu into the anchor for it.
 #[test]
-fn a_new_conversation_opens_in_a_project_picked_from_a_menu() {
+fn a_new_session_opens_in_a_project_picked_from_a_menu() {
     let (temporary, calls, chat) = prepare("menu");
     let root = temporary.path();
     let daemon = daemon(root);
@@ -443,10 +443,10 @@ fn a_bare_name_opens_in_the_most_recent_project_of_that_name() {
     drop(daemon);
 }
 
-/// `/clear` posts the anchor of a new conversation in the project of the session a
+/// `/clear` posts the anchor of a new session in the project of the session a
 /// message would reach, and with none, says so.
 #[test]
-fn a_new_conversation_opens_in_the_project_a_message_would_reach() {
+fn a_new_session_opens_in_the_project_a_message_would_reach() {
     let (temporary, calls, chat) = prepare("clear");
     let root = temporary.path();
     let daemon = daemon(root);
@@ -916,8 +916,8 @@ fn seed_windows(root: &std::path::Path, processes: &[u32]) {
     seed_state(root, &serde_json::Value::Array(sessions));
 }
 
-/// `/exit` closes the window of every conversation in a window the daemon opened, which
-/// ends it, marks the message and says how many it ended.
+/// `/exit` closes every window the daemon opened, which ends the session there, marks
+/// the message and says how many sessions it ended.
 #[test]
 fn exit_closes_every_window_the_daemon_opened() {
     let (temporary, calls, chat) = prepare("exit");
@@ -955,12 +955,12 @@ fn exit_closes_every_window_the_daemon_opened() {
         .filter(|call| call.label.starts_with("sendRichMessage"))
         .map(|call| call.markdown.as_str())
         .collect();
-    assert_eq!(said, ["closed the windows of 2 conversations"]);
+    assert_eq!(said, ["closed the windows of 2 sessions"]);
 }
 
-/// `/exit` closes no window while a conversation in one is busy, and lists the busy ones.
+/// `/exit` closes no window while a session in one is busy, and lists the busy ones.
 #[test]
-fn exit_closes_nothing_while_a_conversation_is_busy() {
+fn exit_closes_nothing_while_a_session_is_busy() {
     let (temporary, calls, chat) = prepare("exit-busy");
     let root = temporary.path();
     let idle = Command::new("sleep")

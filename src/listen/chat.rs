@@ -18,8 +18,8 @@ use super::{
 };
 use super::{attach, issues, transcript};
 
-/// What a message from the chat addresses when it opens a conversation rather than
-/// continuing one.
+/// What a message from the chat addresses when it opens a session rather than
+/// reaching one.
 pub(super) const NEW: &str = "new";
 const RESUME: &str = "resume";
 const CLEAR: &str = "clear";
@@ -47,67 +47,52 @@ const PHOTO: &str = "photo.jpg";
 /// The name a document its sender gave no name is saved under.
 const DOCUMENT: &str = "document";
 /// What a `/resume` menu of projects reads.
-const RESUMING: &str = "Resume a conversation in:";
+const RESUMING: &str = "Resume a session in:";
 /// What the chat's command menu offers, each with the line it is listed under.
 pub(super) const COMMANDS: &[(&str, &str)] = &[
-    (NEW, "Open a conversation in a directory"),
-    (
-        CLEAR,
-        "Open a conversation in the project of the one it replies to",
-    ),
-    (RESUME, "Resume a recent conversation"),
-    (STOP, "Interrupt the turn of the conversation it replies to"),
+    (NEW, "Open a session in a directory"),
+    (CLEAR, "Open a session in the same project"),
+    (RESUME, "Resume a recent session"),
+    (STOP, "Interrupt the session's turn"),
     (
         BACKGROUND,
-        "Move the running shell command of the conversation it replies to into the background",
+        "Move the session's running shell command into the background",
     ),
-    (
-        SPLIT,
-        "Move the conversation it replies to into a topic of its own",
-    ),
+    (SPLIT, "Move the session into a topic of its own"),
     (
         BRANCH,
-        "Branch the conversation it replies to into a topic of its own, or with a path from ~ or / [name] into that directory",
+        "Branch the session into a topic of its own, or with a path from ~ or / [name] into that directory",
     ),
-    (
-        REWIND,
-        "Copy the conversation up to the end of the turn it replies to",
-    ),
-    (
-        USAGE,
-        "Show the plan's limits and the context of the conversation it replies to",
-    ),
+    (REWIND, "Copy the conversation up to the end of a turn"),
+    (USAGE, "Show the plan's limits and the session's context"),
     (
         DIFF,
-        "Link the unpushed changes of a directory, or of the conversation it replies to",
+        "Link the unpushed changes of a directory or the session",
     ),
     (
         ISSUES,
-        "List the issues of the project of the conversation it replies to, or file the text after it as one",
+        "List the project's issues, or file the text after the command as one",
     ),
-    (
-        ATTACH,
-        "Open the terminal of the conversation it replies to",
-    ),
-    ("compact", "Compact the conversation it replies to"),
+    (ATTACH, "Open the session's terminal"),
+    ("compact", "Compact the session's conversation"),
     (
         CANCEL,
         "Close the reply box an earlier message keeps opening",
     ),
     (
         EXIT,
-        "End every conversation in a window the bot opened, unless one is busy",
+        "End the session in every window the bot opened, unless one is busy",
     ),
 ];
 
 /// What a guest's `/exit` is answered with.
-const EXIT_GUEST: &str = "a guest cannot end the conversations";
+const EXIT_GUEST: &str = "a guest cannot end the sessions";
 
 /// What a message reaching no session is answered with.
 pub(super) const NOTHING_RAN: &str = "no session has run here; `/new <directory>` opens one";
 
 /// What a message to a session waiting on a dialog is answered with.
-pub(super) const IN_DIALOG: &str = "that conversation waits on a dialog in its terminal, which the \
+pub(super) const IN_DIALOG: &str = "that session waits on a dialog in its terminal, which the \
     Enter after a reply would answer with its default choice. Answer it with /attach or \
     cancel it with /stop, then send this again.";
 
@@ -116,9 +101,9 @@ const MENU_MAX: usize = 8;
 
 impl Machine {
     /// A session is ready for input once it says so, which is after the dialog that
-    /// asks whether its folder is trusted. A conversation opened from the chat is
+    /// asks whether its folder is trusted. A session opened from the chat is
     /// waiting for exactly this to type its first prompt. A resumed session takes every
-    /// ask that waited for it, while each ask that opened a new conversation had a
+    /// ask that waited for it, while each ask that opened a new session had a
     /// window of its own.
     pub(super) fn started(&mut self, id: &str) {
         let Some((dir, pane)) = self
@@ -147,7 +132,7 @@ impl Machine {
 
     /// The positions in `opening` of the asks waiting for session `id` in `dir`, in
     /// `pane`, in order: every one resuming it or branching into its pane, or with none,
-    /// the oldest that opened a new conversation in `dir`.
+    /// the oldest that opened a new session in `dir`.
     pub(super) fn waiting(&self, id: &str, dir: &Path, pane: Option<&Pane>) -> Vec<usize> {
         let claimed: Vec<usize> = (0..self.opening.len())
             .filter(|&index| {
@@ -185,8 +170,7 @@ impl Machine {
             Some((NEW, "")) => {
                 let lead = self.reached(place, replied);
                 if let Some(buttons) = self.choices(place, NEW, lead) {
-                    self.telegram
-                        .menu(place, "Open a conversation in:", &buttons);
+                    self.telegram.menu(place, "Open a session in:", &buttons);
                 }
             }
             Some((NEW, argument)) => {
@@ -306,17 +290,13 @@ impl Machine {
             return self.say(place, &format!("tmux: {}", failed.join(", ")));
         }
         self.telegram.acknowledge(place.chat, asked);
-        let noun = if ended == 1 {
-            "conversation"
-        } else {
-            "conversations"
-        };
+        let noun = if ended == 1 { "session" } else { "sessions" };
         self.say(place, &format!("closed the windows of {ended} {noun}"));
     }
 
     /// A message from the chat, or the messages of an album, which go as one. What the
     /// first replies to says where they go: a message from a session reaches that
-    /// session, and the message `/new` left behind opens a conversation in the directory
+    /// session, and the message `/new` left behind opens a session in the directory
     /// it names. A message replying to nothing goes to the most recent session in its
     /// place.
     pub(super) fn chat(&mut self, parts: &[Message]) {
@@ -371,11 +351,10 @@ impl Machine {
                 Some(body) => match expand(&body) {
                     Some(cwd) => {
                         if self.reaches(place, &cwd) {
-                            let opening =
-                                format!("opening a conversation in {}", code(&tilde(&cwd)));
+                            let opening = format!("opening a session in {}", code(&tilde(&cwd)));
                             match self.open(cwd, Start::New, Awaiting::Prompt(ask)) {
                                 // The anchor's reply box would send every later message
-                                // of the topic to a conversation of its own.
+                                // of the topic to a session of its own.
                                 Ok(_) => {
                                     self.telegram.unanchor(place, &opening);
                                 }
@@ -533,7 +512,7 @@ impl Machine {
                 }
             }
             Some((RESUME, _)) => {
-                if let Some((text, buttons)) = self.conversations(&from, &label) {
+                if let Some((text, buttons)) = self.resumable(&from, &label) {
                     self.telegram.remenu(place.chat, menu, &text, &buttons);
                 }
             }
@@ -621,8 +600,8 @@ impl Machine {
     }
 
     /// The place in the project's chat of the project's most recent session, which a
-    /// session in a topic of its own stands for in the place it left, so a conversation
-    /// restarted in a project stays in its topic. In a chat split into topics, a place
+    /// session in a topic of its own stands for in the place it left, so a project's next
+    /// session stays in its topic. In a chat split into topics, a place
     /// outside every topic is passed over, so a project gets a topic of its own.
     pub(super) fn inherited(&self, dir: &Path) -> Option<Place> {
         let chat = self.telegram.chat(dir);
@@ -640,7 +619,7 @@ impl Machine {
     fn resume(&self, from: &Admitted, lead: Option<&Path>) {
         let place = from.place;
         let menu = match lead {
-            Some(dir) => self.conversations(from, &tilde(dir)),
+            Some(dir) => self.resumable(from, &tilde(dir)),
             None => self
                 .choices(place, RESUME, None)
                 .map(|buttons| (RESUMING.to_owned(), buttons)),
@@ -652,11 +631,7 @@ impl Machine {
 
     /// The text and buttons of a menu of a project's sessions, the last button leading
     /// back to the projects.
-    fn conversations(
-        &self,
-        from: &Admitted,
-        label: &str,
-    ) -> Option<(String, Vec<(String, String)>)> {
+    fn resumable(&self, from: &Admitted, label: &str) -> Option<(String, Vec<(String, String)>)> {
         let place = from.place;
         let Some(dir) = expand(label) else {
             self.say(place, &format!("{} is not a directory", code(label)));
@@ -689,7 +664,7 @@ impl Machine {
             return None;
         }
         buttons.push(("« Projects".to_owned(), PROJECTS.to_owned()));
-        Some((format!("Resume a conversation in {label}:"), buttons))
+        Some((format!("Resume a session in {label}:"), buttons))
     }
 
     /// An anchor addressed to session `id`, replying to the last message of its
@@ -983,7 +958,7 @@ impl Machine {
     /// The most recent session at home in `place`, running or exited, which is where a
     /// message that replies to nothing goes. A session at home elsewhere stays out of
     /// reach, so a project never answers in a chat it is not posted to, and a topic
-    /// holds its own conversations.
+    /// holds its own sessions.
     fn latest(&self, place: Place) -> Option<String> {
         self.known()
             .filter(|(_, dir, trail)| trail.home(self.telegram.chat(dir)) == place)
@@ -991,7 +966,7 @@ impl Machine {
             .map(|(id, _, _)| id.to_owned())
     }
 
-    /// Posts a message to reply to with the first prompt of a new conversation. Nothing
+    /// Posts a message to reply to with the first prompt of a new session. Nothing
     /// is started yet, so an anchor left alone costs nothing.
     fn anchor(&self, from: &Admitted, argument: &str) -> Option<i64> {
         let place = from.place;
@@ -1047,7 +1022,7 @@ impl Machine {
         }
     }
 
-    /// Opens a window for a conversation as `start` says, and keeps what it was asked
+    /// Opens a window for a session as `start` says, and keeps what it was asked
     /// for until the session there reports that it is ready. A session already being
     /// resumed gets no second window, which would run it twice.
     pub(super) fn open(
@@ -1375,7 +1350,7 @@ pub(super) fn unseen(address: &str) -> String {
 }
 
 /// The address in the head of a message Klaŭdo posted, which is the session it belongs
-/// to or the anchor of a conversation that has not started.
+/// to or the anchor of a session that has not started.
 fn address(message: &Message) -> Option<String> {
     let code = head_code(message)?;
     let session = code.split('/').next()?;

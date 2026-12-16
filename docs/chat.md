@@ -2,8 +2,8 @@
 
 A reply to any message from a turn is typed into that session's terminal as a prompt. A
 message replying to nothing goes to the most recent session in the chat and topic it was
-sent in, which is resumed first when it has exited. A session is as recent as the last
-message of its conversation, its own or one typed into it, and the menus order sessions
+sent in, which is resumed first when it has exited. A session is as recent as its last
+message, its own or one typed into it, and the menus order sessions
 and projects the same way. The last event a session reported only starts its idle time,
 since a session reports events the chat never shows. A session is in its project's chat,
 in the topic its last message went to, as [topics.md](topics.md) describes.
@@ -99,7 +99,7 @@ directory it ran in and types the reply once it is ready. A window resuming or b
 a session sets `CLAUDE_CONFIG_DIR` to the Claude Code config directory that holds the
 session's transcript when that is not the default `~/.claude`, so a session started under
 another config directory, such as one logged into another account, continues there. A
-new conversation runs under the default, since the daemon cannot tell which account it is
+new session runs under the default, since the daemon cannot tell which account it is
 meant for. The daemon remembers the directories of the last thousand exited sessions,
 across restarts and reboots.
 
@@ -116,13 +116,13 @@ projects, led by the project of the session the message would reach. A directory
 with no `~` or `/` in front is the most recent project of the chat with that name, or
 else the path from home. `/clear` posts the anchor of the project of the session the
 message would reach, which is the first choice `/new` alone offers, without the menu.
-`tmux attach -t klaudo` reaches a conversation that began on the phone. A window there
+`tmux attach -t klaudo` reaches a session that began on the phone. A window there
 whose session has been unheard from for `idle_hours` between turns is closed, to free its
 memory, unless the session still has work running on between turns: a process it started,
 or a background task or scheduled prompt that its last `Stop` listed, since a background
 subagent reports nothing until it finishes. A reply resumes the session like any other
 that exited. `/exit` closes the windows of every session there at once, so a reply
-resumes each conversation on the Claude Code installed since, which a running session
+resumes each session on the Claude Code installed since, which a running session
 keeps using until it exits. It leaves alone the windows the user opened, there or
 elsewhere, and the sessions a program runs, and closes nothing while a session there
 runs a turn or a compaction, has work running on between turns as above, or has a
@@ -136,7 +136,7 @@ reply box of a topic's latest anchor whenever the topic is entered, until a late
 of the bot there sets another reply markup, and then a message typed there goes to that
 anchor's session. `/cancel` posts a message removing the markup, and so does a reply to
 the anchor of `/new` or `/clear` once its window opens, since every message that anchor's
-box catches would open another conversation. The box of another anchor sends a message
+box catches would open another session. The box of another anchor sends a message
 to the session just picked, so it stays until `/cancel`. The message removing the markup
 has to stay, since deleting it brings the anchor's box back.
 

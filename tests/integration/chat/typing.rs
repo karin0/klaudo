@@ -104,7 +104,7 @@ fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
 
     stop();
     collect(&calls, |call| {
-        call.markdown == "no turn is running in that conversation"
+        call.markdown == "no turn is running in that session"
     });
     assert_eq!(escapes(), 2);
     let _ = session.kill();
@@ -174,7 +174,7 @@ fn a_compaction_stopped_from_the_chat_is_cancelled_once_its_command_is_back() {
 
     stop();
     collect(&calls, |call| {
-        call.markdown == "no turn is running in that conversation"
+        call.markdown == "no turn is running in that session"
     });
     let _ = session.kill();
     let _ = session.wait();
@@ -197,7 +197,7 @@ fn a_shell_command_is_moved_into_the_background_from_the_chat() {
 
     chat.says(OWNER, OWNER, "/background");
     collect(&calls, |call| {
-        call.markdown == "no turn is running in that conversation"
+        call.markdown == "no turn is running in that session"
     });
 
     let transcript = root.join("transcript.jsonl");
