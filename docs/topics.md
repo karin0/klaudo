@@ -25,14 +25,14 @@ prompt, and moves the session there the way `/resume` does. Claude Code's `/bran
 starts a new session, the branch. Where `/branch` was sent from a topic, the daemon opens
 a topic for the branch under the name Claude Code gave it, or else its latest prompt, and
 answers `/branch` with a link to that topic. Elsewhere it answers with the branch's head,
-which the next reply reaches. `/branch @<directory> [name]` makes the branch in a
-directory read as `/new` reads one, under the name. Claude Code's `/branch` takes no
-directory, so the daemon opens a window there running `claude --resume --fork-session`,
-and the session it branched from goes on in its own terminal. A branch made in the
-terminal stays in the topic of the session it branched from. A session in a topic opened
-for it still counts toward the topic it left, so a new session of its project goes there,
-and each topic keeps one conversation. In a group, Telegram lets the bot open a topic
-only with the `can_manage_topics` right.
+which the next reply reaches. `/branch <directory> [name]` makes the branch in a
+directory under the name. Claude Code's own `/branch` takes the name alone, so the daemon
+reads only a path from `~` or `/` as a directory, and opens a window there running
+`claude --resume --fork-session`, while the session it branched from goes on in its own
+terminal. A branch made in the terminal stays in the topic of the session it branched
+from. A session in a topic opened for it still counts toward the topic it left, so a new
+session of its project goes there, and each topic keeps one conversation. In a group,
+Telegram lets the bot open a topic only with the `can_manage_topics` right.
 
 `/resume` goes straight to the sessions of the project the message would reach, with a
 button back to the menu of projects, which it offers first when the message reaches no

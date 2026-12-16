@@ -65,7 +65,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         BRANCH,
-        "Branch the conversation it replies to into a topic of its own, or with @<directory> [name] into that directory",
+        "Branch the conversation it replies to into a topic of its own, or with a path from ~ or / [name] into that directory",
     ),
     (
         REWIND,
@@ -162,8 +162,8 @@ impl Machine {
 
     /// Carries out `text` where it is one of the daemon's own commands, which reach no
     /// session, and says whether it was one. Only `/new`, `/diff`, `/issues` and
-    /// `/branch @` take an argument, so another command followed by text is a prompt that
-    /// mentions it, and `/branch` otherwise goes to Claude Code.
+    /// `/branch` with a path take an argument, so another command followed by text is a
+    /// prompt that mentions it, and `/branch` otherwise goes to Claude Code.
     fn commanded(
         &mut self,
         from: &Admitted,
@@ -211,7 +211,7 @@ impl Machine {
             Some((SPLIT, "")) => {
                 self.split_off(from, replied);
             }
-            Some((BRANCH, argument)) if argument.starts_with('@') => {
+            Some((BRANCH, argument)) if argument.starts_with(['~', '/']) => {
                 self.branch_into(from, carrier, replied, argument);
             }
             Some((CANCEL, "")) => {
@@ -666,9 +666,9 @@ impl Machine {
         }
     }
 
-    /// `/branch @<directory> [name]`: opens a window in the directory, read as `/new`
-    /// reads it, running a branch of the session a message would reach under the name.
-    /// Claude Code's own `/branch` takes no directory.
+    /// `/branch <directory> [name]`: opens a window in the directory, a path from `~` or
+    /// `/`, running a branch of the session a message would reach under the name. Claude
+    /// Code's own `/branch` takes no directory, only the name, which a path never is.
     fn branch_into(
         &mut self,
         from: &Admitted,
@@ -683,10 +683,7 @@ impl Machine {
         let (directory, name) = argument
             .split_once(char::is_whitespace)
             .unwrap_or((argument, ""));
-        let Some(dir) = self
-            .located(place.chat, &directory[1..])
-            .filter(|dir| dir.is_dir())
-        else {
+        let Some(dir) = expand(directory).filter(|dir| dir.is_dir()) else {
             return self.say(place, &format!("{} is not a directory", code(directory)));
         };
         if !self.reaches(place, &dir) {

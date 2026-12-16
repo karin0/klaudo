@@ -982,7 +982,8 @@ fn a_branch_sent_from_the_chat_goes_to_a_topic_of_its_own() {
 }
 
 /// A branch `/branch` sent from the chat made outside every topic stays there, and
-/// `/branch` is answered with the branch's head.
+/// `/branch` is answered with the branch's head. A name that is not a path goes to Claude
+/// Code, even one that names a project.
 #[test]
 fn a_branch_sent_outside_every_topic_answers_with_its_head() {
     let (temporary, calls, chat) = prepare("branch-headed");
@@ -994,7 +995,7 @@ fn a_branch_sent_outside_every_topic_answers_with_its_head() {
     let head = json!({"rich_message": {"blocks": [{"type": "paragraph", "text": [
         {"type": "bold", "text": "project"}, " ", {"type": "code", "text": "01234567"},
     ]}]}});
-    typed(root, &["/branch"], |text| {
+    typed(root, &["/branch project"], |text| {
         chat.replies(GROUP, OWNER, text, &head);
     });
     let branch = "fedcba9876543210";
@@ -1186,8 +1187,8 @@ fn a_session_outside_tmux_is_branched_once_confirmed() {
     drop(daemon);
 }
 
-/// `/branch @<directory> <name>` opens a window in that directory running a branch of the
-/// session the message would reach under the name. The branch goes to a topic of that
+/// `/branch <directory> <name>` opens a window in that directory, a path from `~` or `/`,
+/// running a branch of the session the message would reach under the name. The branch goes to a topic of that
 /// name, `/branch` is answered with a link to it, and the session it branched from stays
 /// where it was. A directory that does not exist, or that belongs to another chat, is
 /// answered.
@@ -1202,13 +1203,13 @@ fn a_branch_into_another_directory_runs_in_a_window_there() {
     std::fs::create_dir(&private).expect("a directory no group lists");
     let daemon = daemon(root);
 
-    chat.says_in(GROUP, 77, OWNER, "/branch @nowhere try it");
+    chat.says_in(GROUP, 77, OWNER, "/branch ~/nowhere try it");
     let made = collect(&calls, |call| call.markdown.contains("not a directory"));
     assert_eq!(
         made.last().expect("the answer").markdown,
-        "`@nowhere` is not a directory"
+        "`~/nowhere` is not a directory"
     );
-    chat.says_in(GROUP, 77, OWNER, &format!("/branch @{}", private.display()));
+    chat.says_in(GROUP, 77, OWNER, &format!("/branch {}", private.display()));
     let made = collect(&calls, |call| call.markdown.contains("another chat"));
     assert!(
         made.last()
@@ -1222,7 +1223,7 @@ fn a_branch_into_another_directory_runs_in_a_window_there() {
         GROUP,
         77,
         OWNER,
-        &format!("/branch @{} try it there", other.display()),
+        &format!("/branch {} try it there", other.display()),
     );
     let commands = root.join("commands");
     wait_for(|| commands.exists(), "no window was opened");

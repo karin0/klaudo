@@ -183,10 +183,10 @@ backticks, so Claude reads it as text and invokes a skill it names through its S
 tool, while a mistyped command, or one opening a dialog such as `/model` alone, opens
 nothing in the terminal. A command Claude Code adds later reaches Claude as text until
 the list of Claude Code's commands in `src/listen/chat.rs` includes it. The daemon's own
-commands other than `/new`, `/diff`, `/issues` and `/branch @` take no argument, so one
-followed by text, such as `/resume the design`, goes to a session the same way. The
-daemon lists these commands in the command menu of each person it answers, shown to that
-person alone.
+commands other than `/new`, `/diff`, `/issues` and `/branch` with a path take no
+argument, so one followed by text, such as `/resume the design`, goes to a session the
+same way. The daemon lists these commands in the command menu of each person it answers,
+shown to that person alone.
 
 ## Guests
 
@@ -208,11 +208,11 @@ without that request. Each `@` a guest writes reaches the terminal as `&#64;`, s
 Claude Code would attach the file it names before Claude reads the rules. A guest's
 `/compact` and `/branch` are typed as they were sent, since compacting and branching are
 routine work. Either with arguments goes inside the tag, since instructions to `/compact`
-would write the summary every later turn reads, and `/branch @` is refused to them. Their
-other slash commands go inside the tag, so Claude Code reads them as text, which keeps
-`/model`, `/permissions` and the like out of a guest's reach. `/attach` would hand over
-the terminal itself, and `/issues` runs a program with the daemon's own access, so a
-guest's menu leaves them out and the daemon refuses them to guests.
+would write the summary every later turn reads, and `/branch` with a path is refused to
+them. Their other slash commands go inside the tag, so Claude Code reads them as text,
+which keeps `/model`, `/permissions` and the like out of a guest's reach. `/attach` would
+hand over the terminal itself, and `/issues` runs a program with the daemon's own access,
+so a guest's menu leaves them out and the daemon refuses them to guests.
 
 `guest_push`, set to `true`, adds to the rules that Claude may create commits and push
 them for a guest. Telegram gives no email, so Claude asks the guest for the name and
