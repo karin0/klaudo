@@ -29,17 +29,20 @@ and the marks of code apart from a message's text, so the daemon writes links, c
 code blocks back into the text as markdown. A reply quoting part of a message is typed
 under that part, written as a markdown quote, so the session sees which words the reply
 answers, while a slash command is typed alone, since it would not run under a quote. A
-message whose text reached an input box gets a 👾 reaction once Claude Code reports the
-prompt. Text typed into an input box that holds a draft goes in behind it, and Claude
+message whose text reached an input box gets a 👾 reaction once Claude Code takes it in,
+which the hooks report for a prompt. Claude Code reports no prompt for a command of its
+own or for text starting with `!`, which it runs as a shell command, so such text is
+taken in once the input box no longer holds it. Claude Code empties the box as it takes
+text in, even while a turn runs or a shell command has yet to exit, whereas the
+transcript records such text only once it is done. `/compact` gets the reaction once it
+starts, and `/branch` is answered once the branch starts, as [topics.md](topics.md)
+describes. Text typed into an input box that holds a draft goes in behind it, and Claude
 Code submits the two as one prompt, or nothing when they read as an unknown command.
 Claude Code also leaves the text in the box past its Enter once in a while, which no
-delay before the Enter was measured to prevent, so text it has not reported a second
-after it was typed has Enter pressed again while the box holds it alone. A message
-whose text Claude Code has not reported as a prompt 5 seconds after it was typed is
-answered with the end of the terminal's screen and a button that does what `/attach`
-does. Claude Code runs text
-starting with `!` as a shell command and starts a turn without reporting a prompt, so
-such a message waits for no report and gets no reaction.
+delay before the Enter was measured to prevent, so text it has not taken in a second
+after it was typed has Enter pressed again while the box holds it alone. A message whose
+text Claude Code has not taken in 5 seconds after it was typed is answered with the end
+of the terminal's screen and a button that does what `/attach` does.
 
 A photo or a file sent in the chat is saved under `$XDG_STATE_HOME/klaudo/files/`, and
 the prompt is its caption followed by the path of each file on a line of its own, in a
@@ -73,10 +76,11 @@ the same files as the original.
 
 `/stop` sends Escape to the pane of the session a message would reach while it runs a
 turn, after the check a reply goes through. The turn ends with a silent `#interrupted`
-message once it stops, and the thread says so when it did not. A `/stop` sent before the
-last one is settled sends nothing. A background shell survives the interrupt and starts
-a turn of its own once it exits. A button on the message showing a turn would be easy to
-press by mistake, so stopping takes a command.
+message once it stops, and the thread says so when it did not. `/stop` gets a 👾 reaction
+once Escape is sent, and one sent before the last one is settled sends nothing and gets
+the reaction at once. A background shell survives the interrupt and starts a turn of its
+own once it exits. A button on the message showing a turn would be easy to press by
+mistake, so stopping takes a command.
 
 `/background` sends Ctrl+B to the same pane, after the same check, which moves the Bash
 call the turn is running into the background, as a background shell, and lets the turn

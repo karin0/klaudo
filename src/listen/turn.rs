@@ -2,7 +2,6 @@
 //! messages the chat shows of it.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -253,13 +252,15 @@ pub(super) struct Ask {
     pub(super) message: i64,
     /// The guest who sent the text, which is `None` for the user.
     pub(super) guest: Option<Guest>,
-    /// What the daemon does next unless Claude Code has reported the text as a prompt by
-    /// then. Only text typed as a prompt has one.
+    /// What the daemon does next unless Claude Code has taken the text in by then.
     pub(super) stalls: Option<Stall>,
+    /// Whether Claude Code takes the text in without reporting a prompt, as a command of
+    /// its own or a shell command, which it has done once its input box no longer holds
+    /// the text.
+    pub(super) unreported: bool,
 }
 
-/// A step the daemon takes for text typed as a prompt that Claude Code has yet to report,
-/// and when.
+/// A step the daemon takes for typed text that Claude Code has yet to take in, and when.
 #[derive(Clone, Copy)]
 pub(super) enum Stall {
     /// Press Enter again if the input box still holds the text.
@@ -1263,8 +1264,9 @@ impl Machine {
 
     /// `/stop` sends Escape to the session a message would reach while it runs a turn,
     /// once until the transcript says whether the turn stopped, since a second Escape on
-    /// an idle prompt opens the `/rewind` picker.
-    pub(super) fn stop(&mut self, from: &Admitted, replied: Option<&Message>) {
+    /// an idle prompt opens the `/rewind` picker. The message `asked` is marked once
+    /// Escape is sent, or at once while the turn is stopping.
+    pub(super) fn stop(&mut self, from: &Admitted, asked: i64, replied: Option<&Message>) {
         let place = from.place;
         let Some((id, session)) = self.running_session(from, replied) else {
             return;
@@ -1275,6 +1277,7 @@ impl Machine {
             .as_ref()
             .is_some_and(|turn| turn.stopping.is_some())
         {
+            self.telegram.acknowledge(place.chat, asked);
             return;
         }
         let Some(path) = session
@@ -1293,11 +1296,12 @@ impl Machine {
             }
         };
         // A transcript not written yet holds nothing to leave out.
-        let from = fs::metadata(&path).map_or(0, |metadata| metadata.len());
+        let from = transcript::length(&path);
         if let Err(error) = pane.interrupt() {
             self.say(place, &format!("tmux: {}", hook::prose(&error)));
             return;
         }
+        self.telegram.acknowledge(place.chat, asked);
         if let Some(turn) = self.turn_mut(&id) {
             turn.stopping = Some(Stopping {
                 from,
@@ -1423,12 +1427,22 @@ fn counted(summary: &Summary) -> String {
 }
 
 /// The chat message that carried a prompt, when the daemon is the one that typed it.
-/// Anything asked before the match never reached a prompt, so it goes with the match.
+/// Anything asked before the match never reached a prompt, so it goes with the match,
+/// except unreported text whose input box the daemon has yet to check.
 fn pair(asked: &mut VecDeque<Ask>, prompt: &str) -> Option<Thread> {
     let at = asked.iter().position(|ask| ask.text == prompt)?;
-    asked.drain(..=at).next_back().map(|ask| Thread {
-        place: ask.place,
-        prompt: Some(ask.message),
+    let mut before: Vec<Ask> = asked.drain(..=at).collect();
+    let matched = before.pop()?;
+    let unchecked = before
+        .into_iter()
+        .rev()
+        .filter(|ask| ask.unreported && ask.stalls.is_some());
+    for ask in unchecked {
+        asked.push_front(ask);
+    }
+    Some(Thread {
+        place: matched.place,
+        prompt: Some(matched.message),
     })
 }
 
@@ -1556,6 +1570,7 @@ mod tests {
             message,
             guest: None,
             stalls: None,
+            unreported: false,
         };
         let mut asked = VecDeque::from([ask("first", 1), ask("second", 2)]);
         assert_eq!(
@@ -1582,6 +1597,7 @@ mod tests {
                 message,
                 guest: None,
                 stalls: None,
+                unreported: false,
             }));
             typed(&asked, "compact").map(|ask| ask.message)
         };

@@ -1053,9 +1053,10 @@ impl Machine {
     }
 
     /// Shows the chat the screen of each window whose session is late to start, and of
-    /// each session late to report text typed as a prompt, once, with a button that
-    /// attaches to it where `attach_command` is set. Enter is pressed again first for text
-    /// still in the input box, which a dialog would take as its default choice instead.
+    /// each session late to take in typed text, once, with a button that attaches to it
+    /// where `attach_command` is set. Unreported text that the input box no longer holds
+    /// by then is marked taken in instead. Enter is pressed again first for text still in the input box,
+    /// which a dialog would take as its default choice instead.
     fn stalled(&mut self) {
         let now = Instant::now();
         for opening in &mut self.opening {
@@ -1087,6 +1088,10 @@ impl Machine {
                 let Some(pane) = &session.pane else {
                     continue;
                 };
+                if ask.unreported && !pane.keeps(&ask.text) {
+                    self.telegram.acknowledge(ask.place.chat, ask.message);
+                    continue;
+                }
                 if let Stall::Enter(at) = stall {
                     ask.stalls = Some(Stall::Show(at + STALL.saturating_sub(ENTER_AGAIN)));
                     if !dialog && pane.drafts(&ask.text) {
@@ -1102,7 +1107,7 @@ impl Machine {
                     continue;
                 }
                 let text = format!(
-                    "Claude Code has not reported this as a prompt within {}s{}",
+                    "Claude Code has not taken this in within {}s{}",
                     STALL.as_secs(),
                     chat::fenced(pane)
                 );

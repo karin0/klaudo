@@ -200,7 +200,7 @@ impl Machine {
                 self.diff(from, carrier, replied, argument);
             }
             Some((STOP, "")) => {
-                self.stop(from, replied);
+                self.stop(from, carrier, replied);
             }
             Some((BACKGROUND, "")) => {
                 self.background(from, carrier, replied);
@@ -266,6 +266,7 @@ impl Machine {
             message: carrier,
             guest: from.guest,
             stalls: None,
+            unreported: false,
         };
         // A session that exited without saying so is resumed rather than typed into.
         self.sweep();
@@ -1061,10 +1062,10 @@ impl Machine {
         let pane = self.terminal(&id)?;
         pane.deliver(&ask.text)
             .map_err(|error| format!("tmux: {}", hook::prose(&error)))?;
-        // Claude Code runs text starting with `!` as a shell command, and reports no
-        // prompt for the turn that follows it.
-        let reported = prompt && !ask.text.starts_with('!');
-        ask.stalls = reported.then(|| Stall::Enter(Instant::now() + ENTER_AGAIN));
+        ask.unreported = unreported(&ask.text, prompt);
+        if prompt || ask.unreported {
+            ask.stalls = Some(Stall::Enter(Instant::now() + ENTER_AGAIN));
+        }
         let session = self.sessions.get_mut(&id).expect("the session just found");
         session.asked.push_back(ask);
         session.idle_since = now_millis();
@@ -1124,6 +1125,7 @@ impl Machine {
             message: asked.id,
             guest: from.guest.clone(),
             stalls: None,
+            unreported: false,
         };
         let start = Start::Fork {
             origin: id.to_owned(),
@@ -1470,6 +1472,16 @@ fn runs(name: &str, argument: &str, guest: bool) -> bool {
         "model" | "effort" | "rename" => !argument.is_empty() && !guest,
         _ => false,
     }
+}
+
+/// Whether Claude Code takes `text`, typed as a prompt when `prompt` holds, in without
+/// reporting a prompt: text starting with `!`, which it runs as a shell command, or a
+/// command of its own. `/compact` and `/branch` are told by their own events.
+fn unreported(text: &str, prompt: bool) -> bool {
+    if prompt {
+        return text.starts_with('!');
+    }
+    command(text).is_some_and(|(name, _)| !["compact", BRANCH].contains(&name))
 }
 
 /// `text` with the command it starts with in backticks, so Claude Code submits it as a

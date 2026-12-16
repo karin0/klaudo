@@ -229,7 +229,7 @@ fn subagents(path: &Path) -> impl Iterator<Item = PathBuf> {
         })
 }
 
-fn length(path: &Path) -> u64 {
+pub(super) fn length(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |metadata| metadata.len())
 }
 

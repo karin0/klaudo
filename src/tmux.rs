@@ -156,10 +156,21 @@ impl Pane {
 
     /// Whether the input box holds `text` and nothing else.
     pub fn drafts(&self, text: &str) -> bool {
-        self.tmux()
+        self.shown().is_some_and(|screen| drafted(&screen, text))
+    }
+
+    /// Whether the input box holds `text`, alone or behind a draft, or cannot be read.
+    pub fn keeps(&self, text: &str) -> bool {
+        self.shown().is_none_or(|screen| held(&screen, text))
+    }
+
+    fn shown(&self) -> Option<String> {
+        let output = self
+            .tmux()
             .args(["capture-pane", "-p", "-t", &self.id])
             .output()
-            .is_ok_and(|output| drafted(&String::from_utf8_lossy(&output.stdout), text))
+            .ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     /// The last lines of text the pane is showing, for reporting a session that stopped
@@ -247,28 +258,37 @@ pub fn open(cwd: &Path, start: &Start, config: Option<&Path>) -> Result<Pane, St
     }
 }
 
-/// Whether the input box on `screen` holds `text` and nothing else. Claude Code draws the
-/// box from a line opening with `❯` to the rule under it, and the same mark before each
-/// prompt the screen shows above it, so the box opens at the last line holding one. The
-/// box wraps lines, indents the ones after its first and leaves out blank ones, so only
-/// the characters other than whitespace are compared.
-fn drafted(screen: &str, text: &str) -> bool {
+/// The characters other than whitespace in the input box on `screen`. Claude Code draws
+/// the box from a line opening with `❯` to the rule under it, and the same mark before
+/// each prompt the screen shows above it, so the box opens at the last line holding one.
+/// The box wraps lines, indents the ones after its first and leaves out blank ones, so
+/// only those characters are compared. Claude Code empties the box once it takes the text
+/// in, even while a turn runs, and shows a hint there in place of text it queues.
+fn boxed(screen: &str) -> Option<String> {
     let lines: Vec<&str> = screen.lines().collect();
-    let Some(start) = lines.iter().rposition(|line| line.starts_with('❯')) else {
-        return false;
-    };
-    let shown: String = lines[start..]
+    let start = lines.iter().rposition(|line| line.starts_with('❯'))?;
+    let shown = lines[start..]
         .iter()
         .take_while(|line| !line.starts_with('─'))
         .flat_map(|line| line.chars())
         .skip(1)
         .filter(|c| !c.is_whitespace())
         .collect();
-    !shown.is_empty()
-        && text
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .eq(shown.chars())
+    Some(shown)
+}
+
+fn solid(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Whether the input box on `screen` holds `text` and nothing else.
+fn drafted(screen: &str, text: &str) -> bool {
+    boxed(screen).is_some_and(|shown| !shown.is_empty() && shown == solid(text))
+}
+
+/// Whether the input box on `screen` holds `text`, or `screen` shows no box to tell by.
+fn held(screen: &str, text: &str) -> bool {
+    boxed(screen).is_none_or(|shown| shown.contains(&solid(text)))
 }
 
 fn pieces(text: &str) -> Vec<&str> {
@@ -374,6 +394,23 @@ mod tests {
             text
         ));
         assert!(!drafted("● Fixed.\n", text), "no box");
+    }
+
+    #[test]
+    fn the_input_box_holds_the_text_until_claude_code_takes_it_in() {
+        let screen = |box_lines: &str| format!("❯ /model sonnet\n────\n{box_lines}\n────\n");
+        let text = "/model sonnet";
+        assert!(held(&screen("❯ /model sonnet"), text));
+        assert!(
+            held(&screen("❯ a draft/model sonnet"), text),
+            "behind a draft"
+        );
+        assert!(!held(&screen("❯\u{a0}"), text), "an empty box");
+        assert!(
+            !held(&screen("❯ Press up to edit queued messages"), text),
+            "queued"
+        );
+        assert!(held("● Fixed.\n", text), "no box");
     }
 
     #[test]

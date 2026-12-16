@@ -1099,6 +1099,7 @@ impl Machine {
             message,
             guest: visit.guest,
             stalls: None,
+            unreported: false,
         };
         self.send(&id, ask)
             .inspect_err(|_| self.telegram.delete(place.chat, message))

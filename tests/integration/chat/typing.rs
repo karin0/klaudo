@@ -5,13 +5,14 @@ use std::process::{Child, Stdio};
 use serde_json::json;
 
 use crate::common::{
-    GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, guested,
+    Call, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, guested,
     person, prepare, project, replying_to, terminal, wait_for, within,
 };
 
 /// `/stop` sends the session a message reaches Escape while it runs a turn, and the turn
 /// ends once its transcript shows it interrupted, keeping what it said. Until then a
-/// second `/stop` sends nothing, and one the transcript never answers is reported.
+/// second `/stop` sends nothing, and one the transcript never answers is reported. Each
+/// `/stop` is marked, the second one included.
 #[test]
 fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
     let (temporary, calls, chat) = prepare("stop");
@@ -42,6 +43,12 @@ fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
     let made = collect(&calls, |call| {
         call.markdown == "the turn did not stop within 5s of Escape"
     });
+    let marked = |made: &[Call]| {
+        made.iter()
+            .filter(|call| call.label == "setMessageReaction")
+            .count()
+    };
+    assert_eq!(marked(&made), 2);
     assert_eq!(
         escapes(),
         1,
@@ -60,6 +67,11 @@ fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
         .expect("the transcript");
     writeln!(file, "{interruption}").expect("the interruption");
     let made = collect(&calls, |call| call.markdown.ends_with("\n\nInterrupted"));
+    assert_eq!(marked(&made), 1);
+    let made: Vec<_> = made
+        .into_iter()
+        .filter(|call| call.label != "setMessageReaction")
+        .collect();
     let [sealed, answer] = &made[..] else {
         panic!(
             "the turn ended with {:?}",
@@ -137,8 +149,7 @@ fn a_shell_command_is_moved_into_the_background_from_the_chat() {
 /// Text typed as a prompt that Claude Code has not reported within 5 seconds, as when it
 /// went in behind a draft in the input box, is answered once with the terminal's screen
 /// and a button that attaches to it, with no Enter pressed again into a box opening with
-/// the draft. A prompt reported in time is answered with neither,
-/// and so is a shell command, which Claude Code never reports.
+/// the draft. A prompt reported in time is answered with neither.
 #[test]
 fn a_prompt_claude_code_never_reports_shows_the_terminal() {
     let (temporary, calls, chat) = prepare("unreported");
@@ -162,20 +173,18 @@ fn a_prompt_claude_code_never_reports_shows_the_terminal() {
     wait_for(|| typed() == "reported", "the prompt was never typed");
     std::fs::write(root.join("go-0"), "").expect("the gate");
     collect(&calls, |call| call.label == "setMessageReaction");
-    chat.says(place, OWNER, "!true");
-    wait_for(|| typed().ends_with("!true"), "the command was never typed");
     chat.says(place, OWNER, "unreported");
-    let made = collect(&calls, |call| call.markdown.contains("not reported"));
+    let made = collect(&calls, |call| call.markdown.contains("not taken"));
     let shown: Vec<_> = made
         .iter()
-        .filter(|call| call.markdown.contains("not reported"))
+        .filter(|call| call.markdown.contains("not taken"))
         .collect();
     let [shown] = shown[..] else {
         panic!("the terminal was shown {} times", shown.len());
     };
     assert_eq!(
         shown.markdown,
-        "Claude Code has not reported this as a prompt within 5s\n\n```\n❯ a draftunreported\n```"
+        "Claude Code has not taken this in within 5s\n\n```\n❯ a draftunreported\n```"
     );
     assert_eq!(shown.reply, replying_to(9000));
     assert_eq!(
@@ -188,8 +197,67 @@ fn a_prompt_claude_code_never_reports_shows_the_terminal() {
         .filter(|line| *line == "send-keys -t %1 Enter")
         .count();
     assert_eq!(
-        entered, 3,
+        entered, 2,
         "a box opening with other text has Enter pressed again: {log}"
+    );
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
+/// A command Claude Code carries out itself and a shell command report no prompt, so each
+/// is marked taken in once the input box no longer holds it, even after a prompt typed
+/// behind it is reported. One the box keeps is answered with the terminal's screen.
+#[test]
+fn a_command_is_marked_once_the_input_box_lets_it_go() {
+    let (temporary, calls, chat) = prepare("taken");
+    let root = temporary.path();
+    let screen = root.join("screen");
+    std::fs::write(&screen, "❯ Press up to edit queued messages\n").expect("the screen");
+    let daemon = daemon(root);
+    let transcript = root.join("transcript.jsonl");
+    std::fs::write(&transcript, "").expect("the transcript");
+    let mut session = talking(
+        root,
+        &transcript,
+        &[json!({"hook_event_name": "UserPromptSubmit", "prompt": "next"})],
+    );
+    let made = collect(&calls, |call| call.markdown.contains('✻'));
+    let place = made.last().expect("the message showing the turn").chat;
+    let place = place.expect("the chat");
+    let typed = || std::fs::read_to_string(root.join("typed")).unwrap_or_default();
+    let marks = |count: usize| {
+        let marked = std::cell::Cell::new(0);
+        let made = collect(&calls, |call| {
+            if call.label == "setMessageReaction" {
+                marked.set(marked.get() + 1);
+            }
+            marked.get() == count
+        });
+        assert!(made.iter().all(|call| !call.markdown.contains("not taken")));
+        made
+    };
+
+    for text in ["/model sonnet", "!sleep 10"] {
+        chat.says(place, OWNER, text);
+        let made = marks(1);
+        let reaction = made.last().expect("the reaction");
+        assert_eq!((reaction.chat, reaction.target), (Some(place), Some(9000)));
+    }
+
+    chat.says(place, OWNER, "/rename stars");
+    chat.says(place, OWNER, "next");
+    wait_for(|| typed().ends_with("next"), "the prompt was never typed");
+    std::fs::write(root.join("go-0"), "").expect("the gate");
+    marks(2);
+
+    std::fs::write(&screen, "❯ /effort high\n").expect("the screen");
+    chat.says(place, OWNER, "/effort high");
+    let made = collect(&calls, |call| call.markdown.contains("not taken"));
+    assert!(made.iter().all(|call| call.label != "setMessageReaction"));
+    assert_eq!(
+        made.last().expect("the screen").markdown,
+        "Claude Code has not taken this in within 5s\n\n```\n❯ /effort high\n```"
     );
     let _ = session.kill();
     let _ = session.wait();
@@ -212,7 +280,7 @@ fn a_prompt_left_in_the_input_box_is_entered_again() {
     let place = place.expect("the chat");
 
     chat.says(place, OWNER, "left behind");
-    collect(&calls, |call| call.markdown.contains("not reported"));
+    collect(&calls, |call| call.markdown.contains("not taken"));
     let log = std::fs::read_to_string(root.join("tmux.log")).expect("the tmux log");
     let entered = log
         .lines()
