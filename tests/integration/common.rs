@@ -240,11 +240,14 @@ pub fn prepare(name: &str) -> (TempDir, Receiver<Call>, Chat) {
     // A window the daemon opens goes to a `tmux` that records how it was called, so a
     // test never reaches the tmux server of the machine it runs on. Its session exists
     // once a `new-session` has been recorded, every pane is in it and shows the terminal
-    // a `tty` file beside the log names and the text of a `screen` file there, and its
-    // windows stay open until a `closed` file appears there. What is pasted into a pane is appended to a `typed` file there once the
+    // a `tty` file beside the log names and the text of a `screen` file there, which a
+    // `kill-pane` takes away with the pane, and its
+    // windows stay open until a `closed` file appears there, and their command has exited
+    // once a `dead` file does. What is pasted into a pane is appended to a `typed` file there once the
     // Enter after it is pressed, through a rename that replaces the file whole, so a test
     // never reads half a message, and the Enter is logged after that. The last argument of
-    // each `new-` call, the window's command, is appended to a `commands` file.
+    // each `new-` call before the `;` that chains an option to it, the window's command,
+    // is appended to a `commands` file.
     std::fs::create_dir_all(root.join("bin")).expect("binary directory");
     let tmux = root.join("bin/tmux");
     std::fs::write(
@@ -260,6 +263,7 @@ display-message)
   [ -e "$dir/closed" ] && exit
   case "$*" in
   *session_name*) echo klaudo ;;
+  *pane_dead*) [ -e "$dir/dead" ] && echo 1 || echo 0 ;;
   *) cat "$dir/tty" 2>/dev/null || echo /dev/pts/0 ;;
   esac
   exit ;;
@@ -269,9 +273,13 @@ case "$*" in "send-keys "*" Enter")
   [ -e "$dir/pasted" ] && { cat "$dir/typed" 2>/dev/null; cat "$dir/pasted"; } > "$dir/typing" &&
     mv "$dir/typing" "$dir/typed" && rm "$dir/pasted" ;;
 esac
+[ "$1" = kill-pane ] && rm -f "$dir/screen"
 printf '%s\n' "$*" >> "$log"
-case "$1" in new-*) eval "printf '%s\\n' \"\${$#}\"" >> "$dir/commands" ;; esac
-case "$1" in new-*) echo "%$(grep -c '^new-' "$log") $dir/tmux.sock" ;; esac
+case "$1" in new-*)
+  for arg; do [ "$arg" = ';' ] && break; command="$arg"; done
+  printf '%s\n' "$command" >> "$dir/commands"
+  echo "%$(grep -c '^new-' "$log") $dir/tmux.sock" ;;
+esac
 "#,
     )
     .expect("a recording tmux");

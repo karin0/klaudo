@@ -7,8 +7,8 @@ use serde_json::json;
 
 use crate::common::{
     Call, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, hook,
-    in_topic_77, klaudo, now, person, prepare, project, report, reporting_terminal, run_daemon,
-    seed_state, started, terminal, wait_for, within,
+    hook_in_pane, in_topic_77, klaudo, now, person, prepare, project, report, reporting_terminal,
+    run_daemon, seed_state, started, terminal, wait_for, within,
 };
 
 /// A reply to a `/new` anchor removes the reply box the anchor opened, once the window
@@ -113,7 +113,7 @@ fn a_reply_to_a_session_that_exited_resumes_it() {
         .collect();
     let window = |opening: &str, id: &str| {
         format!(
-            "{opening} -P -F #{{pane_id}} #{{socket_path}} -c {} -n {} claude --resume '{id}'",
+            "{opening} -P -F #{{pane_id}} #{{socket_path}} -c {} -n {} claude --resume '{id}' ; set-option -p -t =klaudo: remain-on-exit on",
             root.display(),
             root.file_name().expect("a name").display()
         )
@@ -208,7 +208,7 @@ fn a_session_resumes_in_the_config_directory_of_its_transcript() {
     wait_for(|| windows().len() == 2, "both sessions were resumed");
     let window = |opening: &str, id: &str| {
         format!(
-            "{opening} -P -F #{{pane_id}} #{{socket_path}} -c {} -n {} claude --resume '{id}'",
+            "{opening} -P -F #{{pane_id}} #{{socket_path}} -c {} -n {} claude --resume '{id}' ; set-option -p -t =klaudo: remain-on-exit on",
             root.display(),
             root.file_name().expect("a name").display()
         )
@@ -514,10 +514,10 @@ fn a_window_closed_before_its_session_started_is_reported() {
     chat.replies(OWNER, OWNER, "pick it up", &replied);
     collect(&calls, |call| {
         call.chat == Some(OWNER)
-            && call.markdown.starts_with("the window opened in ")
+            && call.markdown.starts_with("Claude Code exited in ")
             && call
                 .markdown
-                .ends_with(" closed before its session started")
+                .ends_with(", so this message reached no session")
     });
 
     chat.replies(OWNER, OWNER, "once more", &replied);
@@ -528,6 +528,225 @@ fn a_window_closed_before_its_session_started_is_reported() {
                 .is_ok_and(|log| log.lines().filter(|line| line.starts_with("new-")).count() == 2)
         },
         "the second reply opened no window",
+    );
+    drop(daemon);
+}
+
+/// A window whose command exits before its session starts stays open until the chat,
+/// in a reply to the message it was opened for, is shown what the command left on the
+/// screen, and then closes.
+#[test]
+fn a_window_that_exits_before_its_session_starts_shows_its_screen() {
+    let (temporary, calls, chat) = prepare("exited");
+    let root = temporary.path();
+    let daemon = daemon(root);
+
+    for event in ["SessionStart", "SessionEnd"] {
+        hook(
+            root,
+            &json!({
+                "hook_event_name": event,
+                "session_id": "fedcba9876543210",
+                "cwd": root,
+            }),
+        );
+    }
+    let replied = json!({"rich_message": {"blocks": [
+        {"type": "paragraph", "text": [{"type": "code", "text": "fedcba98"}]},
+    ]}});
+    std::fs::write(
+        root.join("screen"),
+        "No conversation found with session ID: fedcba9876543210\n",
+    )
+    .expect("the screen");
+    std::fs::write(root.join("dead"), "").expect("the command exits");
+    chat.replies(OWNER, OWNER, "pick it up", &replied);
+    let made = collect(&calls, |call| {
+        call.markdown.starts_with("Claude Code exited in ")
+    });
+    let said = made.last().expect("the report");
+    assert_eq!(
+        said.markdown,
+        format!(
+            "Claude Code exited in `{}`, so this message reached no session\n\n```\nNo \
+             conversation found with session ID: fedcba9876543210\n```",
+            root.display()
+        )
+    );
+    assert_eq!(said.reply["message_id"], 9000);
+    let log = std::fs::read_to_string(root.join("tmux.log")).expect("the tmux log");
+    assert!(log.lines().any(|line| line == "kill-pane -t %1"), "{log}");
+    drop(daemon);
+}
+
+/// Every message waiting on the window that resumes a session is shown the screen its
+/// command left on exiting, before the window closes.
+#[test]
+fn every_message_waiting_on_a_window_that_exits_sees_its_screen() {
+    let (temporary, calls, chat) = prepare("exited-twice");
+    let root = temporary.path();
+    let daemon = daemon(root);
+
+    for event in ["SessionStart", "SessionEnd"] {
+        hook(
+            root,
+            &json!({
+                "hook_event_name": event,
+                "session_id": "fedcba9876543210",
+                "cwd": root,
+            }),
+        );
+    }
+    let replied = json!({"rich_message": {"blocks": [
+        {"type": "paragraph", "text": [{"type": "code", "text": "fedcba98"}]},
+    ]}});
+    for text in ["pick it up", "and this too"] {
+        chat.replies(OWNER, OWNER, text, &replied);
+    }
+    let log = root.join("log.txt");
+    wait_for(
+        || std::fs::read_to_string(&log).is_ok_and(|log| log.matches("-> fedcba98").count() == 2),
+        "the replies never reached the daemon",
+    );
+    std::fs::write(root.join("screen"), "No conversation found\n").expect("the screen");
+    std::fs::write(root.join("dead"), "").expect("the command exits");
+    let reports = std::cell::Cell::new(0);
+    let made = collect(&calls, |call| {
+        if call.markdown.starts_with("Claude Code exited in ") {
+            reports.set(reports.get() + 1);
+        }
+        reports.get() == 2
+    });
+    for call in made
+        .iter()
+        .filter(|call| call.markdown.starts_with("Claude Code exited in "))
+    {
+        assert!(
+            call.markdown
+                .ends_with("\n\n```\nNo conversation found\n```"),
+            "{}",
+            call.markdown
+        );
+    }
+    let tmux = std::fs::read_to_string(root.join("tmux.log")).expect("the tmux log");
+    assert_eq!(tmux.matches("new-").count(), 1, "{tmux}");
+    assert_eq!(tmux.matches("kill-pane -t %1").count(), 1, "{tmux}");
+    drop(daemon);
+}
+
+/// A session whose command exits as soon as it starts takes in none of the messages
+/// waiting on its window, which are shown the screen the command left.
+#[test]
+fn a_window_that_exits_as_its_session_starts_shows_its_screen() {
+    let (temporary, calls, chat) = prepare("exited-started");
+    let root = temporary.path();
+    let daemon = daemon(root);
+
+    chat.replies(
+        OWNER,
+        OWNER,
+        "pick it up",
+        &json!({"rich_message": {"blocks": [
+            {"type": "paragraph", "text": [{"type": "code", "text": "fedcba98"}]},
+        ]}}),
+    );
+    for event in ["SessionStart", "SessionEnd"] {
+        hook(
+            root,
+            &json!({
+                "hook_event_name": event,
+                "session_id": "fedcba9876543210",
+                "cwd": root,
+            }),
+        );
+    }
+    chat.replies(
+        OWNER,
+        OWNER,
+        "pick it up",
+        &json!({"rich_message": {"blocks": [
+            {"type": "paragraph", "text": [{"type": "code", "text": "fedcba98"}]},
+        ]}}),
+    );
+    let tmux = root.join("tmux.log");
+    wait_for(
+        || std::fs::read_to_string(&tmux).is_ok_and(|log| log.contains("new-session")),
+        "no window opened",
+    );
+    std::fs::write(root.join("screen"), "Bye\n").expect("the screen");
+    std::fs::write(root.join("dead"), "").expect("the command exits");
+    hook_in_pane(
+        root,
+        &json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "fedcba9876543210",
+            "cwd": root,
+            "source": "resume",
+        }),
+    );
+    let made = collect(&calls, |call| {
+        call.markdown.starts_with("Claude Code exited in ")
+    });
+    assert!(
+        made.last()
+            .expect("the report")
+            .markdown
+            .ends_with("\n\n```\nBye\n```")
+    );
+    assert!(
+        !root.join("typed").exists(),
+        "a message was typed into the exited window"
+    );
+    drop(daemon);
+}
+
+/// A window the daemon opened stays open after its command exits only until its session
+/// starts, so a session that ends later closes its window.
+#[test]
+fn a_window_closes_on_exit_once_its_session_starts() {
+    let (temporary, _calls, chat) = prepare("started");
+    let root = temporary.path();
+    let daemon = daemon(root);
+
+    for event in ["SessionStart", "SessionEnd"] {
+        hook(
+            root,
+            &json!({
+                "hook_event_name": event,
+                "session_id": "fedcba9876543210",
+                "cwd": root,
+            }),
+        );
+    }
+    chat.replies(
+        OWNER,
+        OWNER,
+        "pick it up",
+        &json!({"rich_message": {"blocks": [
+            {"type": "paragraph", "text": [{"type": "code", "text": "fedcba98"}]},
+        ]}}),
+    );
+    let log = root.join("tmux.log");
+    wait_for(
+        || std::fs::read_to_string(&log).is_ok_and(|log| log.contains("new-session")),
+        "no window opened",
+    );
+    hook_in_pane(
+        root,
+        &json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "fedcba9876543210",
+            "cwd": root,
+        }),
+    );
+    wait_for(
+        || {
+            std::fs::read_to_string(&log).is_ok_and(|log| {
+                log.lines()
+                    .any(|line| line == "set-option -p -t %1 remain-on-exit off")
+            })
+        },
+        "the window kept staying open after its command exits",
     );
     drop(daemon);
 }

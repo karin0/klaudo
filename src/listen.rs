@@ -1152,6 +1152,10 @@ impl Machine {
                 continue;
             }
             opening.stalls = None;
+            // The sweep reports a window whose command exited, with the same screen.
+            if opening.pane.dead() {
+                continue;
+            }
             let text = format!(
                 "the window opened in {} has not started its session{}",
                 code(&tilde(&opening.dir)),
@@ -1212,18 +1216,44 @@ impl Machine {
 
     fn sweep(&mut self) {
         self.swept = Instant::now();
-        let closed: Vec<Opening> = self
+        let exited: Vec<Opening> = self
             .opening
-            .extract_if(.., |opening| !opening.pane.open())
+            .extract_if(.., |opening| !opening.pane.open() || opening.pane.dead())
             .collect();
-        for opening in closed {
-            self.say(
+        // The asks resuming one session share its window, so every report takes the
+        // screen before any window closes.
+        let reports: Vec<String> = exited
+            .iter()
+            .map(|opening| {
+                format!(
+                    "Claude Code exited in {}, so this message reached no session{}",
+                    code(&tilde(&opening.dir)),
+                    chat::fenced(&opening.pane)
+                )
+            })
+            .collect();
+        let mut kept: Vec<&Pane> = Vec::new();
+        for (opening, text) in exited.iter().zip(&reports) {
+            let sent = self.telegram.send(
                 opening.ask.place(),
-                &format!(
-                    "the window opened in {} closed before its session started",
-                    code(&tilde(&opening.dir))
-                ),
+                text,
+                Sound::Silent,
+                opening.ask.message(),
             );
+            // A report that failed leaves the screen in tmux as its only copy.
+            if sent.is_none() {
+                kept.push(&opening.pane);
+            }
+        }
+        let mut closed: Vec<&Pane> = Vec::new();
+        for pane in exited.iter().map(|opening| &opening.pane) {
+            if kept.contains(&pane) || closed.contains(&pane) || !pane.open() {
+                continue;
+            }
+            closed.push(pane);
+            if let Err(error) = pane.close() {
+                log::warn!("tmux: {error}");
+            }
         }
         let gone: Vec<String> = self
             .sessions

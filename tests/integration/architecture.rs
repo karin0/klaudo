@@ -87,7 +87,7 @@ fn what_the_daemon_knows_outlives_a_restart() {
     );
     chat.says(GROUP, OWNER, "carry on again");
     let windows = |session: &str| {
-        std::fs::read_to_string(root.join("tmux.log"))
+        std::fs::read_to_string(root.join("commands"))
             .unwrap_or_default()
             .lines()
             .filter(|line| line.ends_with(&format!("--resume '{session}'")))

@@ -149,7 +149,13 @@ A window the daemon opened has no session to reach until its `SessionStart`, whi
 Claude Code reports only after dialogs such as the one asking whether a folder is
 trusted. So a window whose session has not started 5 seconds after it opened, well past
 the second Claude Code takes to start, shows its screen once to the place that asked for
-it, with an `Attach` button that runs the same program with the window's pane.
+it, with an `Attach` button that runs the same program with the window's pane. Only
+Claude Code knows why it exits before its session starts, such as a resumed session that
+ended before its first turn and so left no transcript, and it prints the reason in the
+window. tmux keeps such a window open until the daemon has shown its screen in a reply to
+each message waiting on it, and then the daemon closes it. A session that exits as it
+starts takes in none of those messages, which are shown its screen the same way. Once its
+session has started, the window closes as soon as the session exits.
 For a phone running Termux whose `sshd` this machine reaches as `phone`, and which
 reaches this machine as `pc`, the program asks Termux to open a session running ssh back:
 

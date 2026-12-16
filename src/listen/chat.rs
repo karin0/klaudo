@@ -104,7 +104,8 @@ impl Machine {
     /// asks whether its folder is trusted. A session opened from the chat is
     /// waiting for exactly this to type its first prompt. A resumed session takes every
     /// ask that waited for it, while each ask that opened a new session had a
-    /// window of its own.
+    /// window of its own. A window the daemon opened closes from then on once its
+    /// session exits.
     pub(super) fn started(&mut self, id: &str) {
         let Some((dir, pane)) = self
             .sessions
@@ -113,6 +114,16 @@ impl Machine {
         else {
             return;
         };
+        if let Some(pane) = pane.as_ref().filter(|pane| pane.owned()) {
+            if let Err(error) = pane.close_on_exit() {
+                log::warn!("{id}: tmux: {error}");
+            }
+            // A session that exited before this left its pane dead, which the option no
+            // longer closes, and the sweep shows its screen to what waits for it.
+            if pane.dead() {
+                return;
+            }
+        }
         let waiting = self.waiting(id, &dir, pane.as_ref());
         let asks: Vec<Ask> = waiting
             .into_iter()

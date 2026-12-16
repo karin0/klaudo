@@ -493,7 +493,7 @@ fn a_topic_resumes_its_latest_session() {
         &json!({"hook_event_name": "SessionEnd", "session_id": exited, "cwd": project(root)}),
     );
     chat.opens(GROUP, 79, OWNER, "carry on");
-    let log = root.join("tmux.log");
+    let log = root.join("commands");
     wait_for(
         || {
             std::fs::read_to_string(&log).is_ok_and(|log| {
@@ -538,7 +538,7 @@ fn a_topic_resumes_its_most_recent_session_whichever_ended_last() {
         );
     }
     chat.opens(GROUP, 79, OWNER, "carry on");
-    let log = root.join("tmux.log");
+    let log = root.join("commands");
     wait_for(
         || std::fs::read_to_string(&log).is_ok_and(|log| log.contains("--resume")),
         "no session was resumed",
@@ -643,7 +643,7 @@ fn a_topic_message_reaches_the_session_that_left_its_last_message() {
             "text": "01234567", "entities": [{"type": "code", "offset": 0, "length": 8}]}),
     );
     send(102, opened);
-    let log = root.join("tmux.log");
+    let log = root.join("commands");
     wait_for(
         || {
             std::fs::read_to_string(&log).is_ok_and(|log| {
@@ -654,7 +654,7 @@ fn a_topic_message_reaches_the_session_that_left_its_last_message() {
         },
         "both sessions were not resumed",
     );
-    let log = std::fs::read_to_string(&log).expect("the tmux log");
+    let log = std::fs::read_to_string(&log).expect("the window commands");
     let first = log.lines().find(|line| line.contains("--resume"));
     assert!(
         first.is_some_and(|line| line.ends_with(&format!("'{talked}'"))),

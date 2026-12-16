@@ -142,7 +142,8 @@ the dialog.
 A session that opens a directory for the first time stops at the trust dialog. A window
 whose session has not started 5 seconds after it opened shows its screen in the chat,
 with a button that opens it on another device as `/attach` does. Answer the dialog once
-and the directory stays trusted.
+and the directory stays trusted. A window whose Claude Code exits before the session
+starts shows the chat what Claude Code printed.
 
 In a group, the bot receives messages that are not replies to it only once privacy mode
 is off in BotFather's `/setprivacy` or the bot is an admin, and it opens topics only with

@@ -83,6 +83,19 @@ impl Pane {
         self.tty().is_some()
     }
 
+    /// True for a pane whose command exited while `remain-on-exit` kept it open.
+    pub fn dead(&self) -> bool {
+        self.display("#{pane_dead}").as_deref() == Some("1")
+    }
+
+    /// Lets the pane close once its command exits, which a window `open` makes keeps
+    /// open until its session starts.
+    pub fn close_on_exit(&self) -> Result<(), String> {
+        run(self
+            .tmux()
+            .args(["set-option", "-p", "-t", &self.id, "remain-on-exit", "off"]))
+    }
+
     /// True while this pane is still showing the session that claimed it. A session
     /// that exited leaves its pane to a shell, where the same text would run as a
     /// command, so this is checked before every delivery.
@@ -262,6 +275,20 @@ pub fn open(cwd: &Path, start: &Start, config: Option<&Path>) -> Result<Pane, St
     let output = command
         .args(["-P", "-F", "#{pane_id} #{socket_path}"])
         .args(["-c", directory, "-n", name, &claude])
+        // A command that exits before its session starts leaves the reason on the
+        // screen, which the chat is shown. Set in the same command list, the option
+        // takes effect before the new pane's exit can be handled. Without a target it
+        // would go to the pane `$TMUX_PANE` names after `new-session -d`, while the
+        // session's current pane is the new one either way.
+        .args([
+            ";",
+            "set-option",
+            "-p",
+            "-t",
+            &format!("{exact}:"),
+            "remain-on-exit",
+            "on",
+        ])
         .output()
         .map_err(|error| format!("tmux: {error}"))?;
     let printed = String::from_utf8_lossy(&output.stdout);
