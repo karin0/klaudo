@@ -815,7 +815,10 @@ fn a_session_goes_where_resume_summons_it() {
         ] {
             hook(root, &event);
         }
-        let made = collect(&calls, |call| call.markdown.ends_with(">again"));
+        let made = collect(&calls, |call| {
+            call.markdown
+                .ends_with("<blockquote expandable>again</blockquote>")
+        });
         let prompt = made.last().expect("the prompt");
         assert_eq!(prompt.body["message_thread_id"], json!(topic), "{session}");
     }
@@ -831,7 +834,7 @@ fn prompted_in(root: &Path, calls: &Receiver<Call>, sessions: &[&str]) -> Vec<se
                 root,
                 &json!({"hook_event_name": "UserPromptSubmit", "session_id": session, "cwd": project(root), "prompt": "again"}),
             );
-            let made = collect(calls, |call| call.markdown.ends_with(">again"));
+            let made = collect(calls, |call| call.markdown.ends_with("<blockquote expandable>again</blockquote>"));
             made.last().expect("the prompt").body["message_thread_id"].clone()
         })
         .collect()
@@ -1303,7 +1306,10 @@ fn a_running_turn_goes_on_where_resume_summons_it() {
     let made = collect(&calls, |call| call.markdown.contains("working"));
     let prompt = made
         .iter()
-        .find(|call| call.markdown.ends_with(">work"))
+        .find(|call| {
+            call.markdown
+                .ends_with("<blockquote expandable>work</blockquote>")
+        })
         .expect("the prompt");
     let live = made
         .iter()
@@ -1419,14 +1425,17 @@ fn a_rewound_copy_resumes_from_the_end_of_a_turn() {
     let (copy, said, kept) = rewind("01234567");
     assert!(
         said.ends_with(&format!(
-            "** `{}`\n\nrewound `01234567`, leaving out\n\n>u2 \\*said\\*",
+            "** `{}`\n\nrewound `01234567`, leaving out\n\n<blockquote expandable>u2 *said*</blockquote>",
             &copy[..8]
         )),
         "{said}"
     );
     assert_eq!(kept, 3);
     let (_, said, kept) = rewind("01234567/p2aaaaaa");
-    assert!(said.ends_with(">u3 \\*said\\*"), "{said}");
+    assert!(
+        said.ends_with("<blockquote expandable>u3 *said*</blockquote>"),
+        "{said}"
+    );
     assert_eq!(kept, 4);
 
     chat.replies(OWNER, OWNER, "carry on", &head(&copy[..8]));

@@ -63,7 +63,10 @@ fn a_turn_posts_the_prompt_and_replies_to_it_once_per_segment() {
         holding(&made),
         [
             // The turn opens with what was asked, which the rest of it replies to.
-            ("silent", ">what does it do".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>what does it do</blockquote>".to_owned()
+            ),
             // The second segment starting is what tells the first one it is complete.
             ("silent", "first segment text".to_owned()),
             // Stop carries the last segment's text and makes the one sound of the turn.
@@ -76,7 +79,7 @@ fn a_turn_posts_the_prompt_and_replies_to_it_once_per_segment() {
         .collect();
     assert_eq!(
         sent[0].markdown,
-        "**project** `01234567`\n\n>what does it do"
+        "**project** `01234567`\n\n<blockquote expandable>what does it do</blockquote>"
     );
     assert_eq!(sent[0].reply, json!(null), "the prompt opens the thread");
     // A prompt deleted from the chat leaves the answer to it a message of its own.
@@ -127,8 +130,14 @@ fn a_prompt_queued_during_a_turn_gets_a_thread_of_its_own() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">first ask".to_owned()),
-            ("silent", ">second ask".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>first ask</blockquote>".to_owned()
+            ),
+            (
+                "silent",
+                "<blockquote expandable>second ask</blockquote>".to_owned()
+            ),
             ("ring", "one".to_owned()),
             ("ring", "two".to_owned()),
         ]
@@ -138,7 +147,10 @@ fn a_prompt_queued_during_a_turn_gets_a_thread_of_its_own() {
         .filter(|call| call.label.starts_with("sendRichMessage "))
         .collect();
     // A queued prompt has no turn yet, so its head addresses the session alone.
-    assert_eq!(sent[1].markdown, "**project** `fedcba98`\n\n>second ask");
+    assert_eq!(
+        sent[1].markdown,
+        "**project** `fedcba98`\n\n<blockquote expandable>second ask</blockquote>"
+    );
     assert_eq!(
         sent[2].reply,
         replying_to(sent[0].id),

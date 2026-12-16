@@ -187,7 +187,7 @@ impl Event {
         match self.hook_event_name.as_str() {
             // What was asked is quoted, so a chat scrolled through tells the asks from
             // the answers at a glance.
-            "UserPromptSubmit" => quote(self.prompt.as_deref().unwrap_or_default()),
+            "UserPromptSubmit" => quote(self.prompt.as_deref().unwrap_or_default(), room),
             // What Claude Code answered is markdown, and reads as the markdown it is.
             "Stop" => rich_markdown(
                 self.last_assistant_message.as_deref().unwrap_or_default(),
@@ -441,25 +441,36 @@ fn compaction(raw: &str, room: usize) -> String {
         let (inner, _) = rest.split_once(&format!("</{tag}>"))?;
         Some(inner.trim())
     };
-    let summary = fold(within("summary").unwrap_or(raw.trim()), "summary", room);
+    let summary = fold(
+        within("summary").unwrap_or(raw.trim()),
+        Some("summary"),
+        room,
+    );
     let left = room.saturating_sub(summary.len() + 2);
-    match within("analysis").map(|analysis| fold(analysis, "analysis", left.min(ANALYSIS_MAX))) {
+    match within("analysis")
+        .map(|analysis| fold(analysis, Some("analysis"), left.min(ANALYSIS_MAX)))
+    {
         Some(analysis) if !analysis.is_empty() => format!("{summary}\n\n{analysis}"),
         _ => summary,
     }
 }
 
-/// Text in a quotation that opens on a tap, credited with what it is, cut to `room`
-/// bytes of markup. Markdown is not parsed inside a block HTML tag, so the text
-/// travels as HTML. Empty when not even the markup fits.
-fn fold(text: &str, credit: &str, room: usize) -> String {
+/// Text in a quotation that opens on a tap, credited with what it is where `credit`
+/// says, cut to `room` bytes of markup. Markdown is not parsed inside a block HTML tag,
+/// so the text travels as HTML, its lines kept apart by breaks in one paragraph, since
+/// Telegram Android shows a quotation of several paragraphs whole. Empty when not even
+/// the markup fits.
+fn fold(text: &str, credit: Option<&str>, room: usize) -> String {
     let open = "<blockquote expandable>";
-    let close = format!("<cite>{credit}</cite></blockquote>");
+    let credit = credit.map_or_else(String::new, |credit| format!("<cite>{credit}</cite>"));
+    let close = format!("{credit}</blockquote>");
     let Some(mut left) = room.checked_sub(open.len() + close.len() + ELLIPSIS.len_utf8()) else {
         return String::new();
     };
     let mut folded = String::from(open);
-    for character in text.chars() {
+    // A carriage return ends a line as markdown reads it, and two make a blank line that
+    // would end the quotation.
+    for character in text.replace("\r\n", "\n").replace('\r', "\n").chars() {
         let escaped = match character {
             '\n' => "<br>".to_owned(),
             other => html(&other.to_string()),
@@ -475,9 +486,22 @@ fn fold(text: &str, credit: &str, room: usize) -> String {
     folded
 }
 
-/// A block quotation of what someone wrote.
-pub fn quote(text: &str) -> String {
-    quoted(text.lines().map(prose))
+/// What someone wrote, in a quotation of at most `room` bytes that shows its first lines
+/// until tapped, so a long prompt takes little of the chat. Empty for empty text.
+fn quote(text: &str, room: usize) -> String {
+    let text = text.trim_end();
+    if text.is_empty() {
+        return String::new();
+    }
+    fold(text, None, room)
+}
+
+/// A message under `head` quoting what someone wrote, after `lead` where there is one,
+/// with the quotation cut to the room the rest leaves.
+pub fn quoting(head: &Head, lead: Option<&str>, text: &str) -> Post {
+    let lead = lead.map_or_else(String::new, |lead| format!("{lead}\n\n"));
+    let room = MAX_BYTES - compose(head, "", "", &lead).markdown.len();
+    compose(head, "", "", &(lead + &quote(text, room)))
 }
 
 /// A block quotation of `lines` of markdown, which every line carries its own marker of
@@ -795,16 +819,31 @@ mod tests {
         }));
         assert_eq!(
             message(&submit, &p(), "", None).markdown,
-            "**p** `s`\n\n>what does it do"
+            "**p** `s`\n\n<blockquote expandable>what does it do</blockquote>"
         );
     }
 
     #[test]
-    fn every_line_of_a_quoted_prompt_carries_its_own_marker() {
-        assert_eq!(quote("one\ntwo"), ">one  \n>two");
-        assert_eq!(quote(""), "");
-        // A prompt reads as it was typed, not as the markdown it happens to carry.
-        assert_eq!(quote("run *.rs & <b>"), r">run \*\.rs &amp; &lt;b\>");
+    fn a_prompt_is_folded_as_it_was_typed_and_cut_to_its_room() {
+        let fold = |text: &str| quote(text, MAX_BYTES);
+        assert_eq!(
+            fold("one\ntwo\n"),
+            "<blockquote expandable>one<br>two</blockquote>"
+        );
+        assert_eq!(
+            fold("a\r\nb\r\rc"),
+            "<blockquote expandable>a<br>b<br><br>c</blockquote>"
+        );
+        assert_eq!(fold("\n"), "");
+        // A prompt reads as it was typed, not as the markup it happens to carry.
+        assert_eq!(
+            fold("run *.rs & <b>"),
+            "<blockquote expandable>run *.rs &amp; &lt;b&gt;</blockquote>"
+        );
+        let long = quoting(&p(), Some("left out"), &"字".repeat(MAX_BYTES)).markdown;
+        assert!((MAX_BYTES - 3..=MAX_BYTES).contains(&long.len()));
+        assert!(long.starts_with("**p** `s`\n\nleft out\n\n<blockquote expandable>字"));
+        assert!(long.ends_with("字\u{2026}</blockquote>"));
     }
 
     #[test]

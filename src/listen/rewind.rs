@@ -74,12 +74,14 @@ impl Machine {
                 return self.say(place, &hook::prose(&error));
             }
         };
-        let body = format!(
-            "rewound {}, leaving out\n\n{}",
-            code(&hook::address(&id, None)),
-            hook::quote(unreminded(&rewound.prompt)),
+        let post = hook::quoting(
+            &hook::Head::new(&dir, &rewound.id, None),
+            Some(&format!(
+                "rewound {}, leaving out",
+                code(&hook::address(&id, None))
+            )),
+            unreminded(&rewound.prompt),
         );
-        let post = hook::compose(&hook::Head::new(&dir, &rewound.id, None), "", "", &body);
         let message = self.telegram.post(place, &post, Sound::Silent, Some(asked));
         let transcript = path.with_file_name(format!("{}.jsonl", rewound.id));
         self.exited(Known {

@@ -34,7 +34,7 @@ fn a_call_with_a_large_output_still_finishes() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">read it"),
+            ("silent", "<blockquote expandable>read it</blockquote>"),
             ("silent", "reading\n\n● **Read**  `/big` **30ms**"),
             ("ring", "done"),
         ]

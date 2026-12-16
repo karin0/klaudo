@@ -130,7 +130,10 @@ fn a_segment_watched_while_it_ran_finishes_in_the_message_it_was_watched_in() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">think".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>think</blockquote>".to_owned()
+            ),
             ("silent", "half a thought".to_owned()),
             ("ring", "done".to_owned()),
         ]
@@ -188,7 +191,13 @@ fn an_answer_arriving_with_its_stop_is_shown_once() {
     );
     assert_eq!(
         holding(&made),
-        [("silent", ">think".to_owned()), ("ring", "done".to_owned())]
+        [
+            (
+                "silent",
+                "<blockquote expandable>think</blockquote>".to_owned()
+            ),
+            ("ring", "done".to_owned())
+        ]
     );
     drop(daemon);
 }
@@ -224,7 +233,10 @@ fn a_compaction_reports_its_summary() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">work".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>work</blockquote>".to_owned()
+            ),
             ("silent", quoted.clone()),
             ("ring", "done".to_owned()),
             ("ring", quoted),
@@ -410,7 +422,10 @@ fn a_run_of_tool_calls_stands_under_the_words_that_introduce_it() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">run the tests"),
+            (
+                "silent",
+                "<blockquote expandable>run the tests</blockquote>"
+            ),
             (
                 "silent",
                 "on it\n\n\
@@ -489,7 +504,7 @@ fn narration_stands_above_the_tool_call_it_introduces() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">find the bug"),
+            ("silent", "<blockquote expandable>find the bug</blockquote>"),
             (
                 "silent",
                 "I start from `main`.\n\n● **Read**  `/src/main.rs` **12ms**  \n⎿ 120 lines"
@@ -538,7 +553,10 @@ fn a_run_outgrowing_the_words_it_follows_goes_on_in_its_own_message() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">go".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>go</blockquote>".to_owned()
+            ),
             ("silent", long.clone()),
             (
                 "silent",
@@ -594,7 +612,10 @@ fn a_call_announced_before_the_words_that_introduce_it_still_follows_them() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">go".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>go</blockquote>".to_owned()
+            ),
             (
                 "silent",
                 "let me check\n\n● **Bash**  `cargo test` **30ms**".to_owned()
@@ -679,7 +700,7 @@ fn untranscribed(name: &str, written: bool, flagged: bool) {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">check it"),
+            ("silent", "<blockquote expandable>check it</blockquote>"),
             ("silent", "checking\n\n● **Bash**  `cargo test` **30ms**"),
             ("ring", "fine"),
         ]
@@ -717,7 +738,10 @@ fn a_delta_landing_after_its_stop_opens_no_second_turn() {
     assert_eq!(
         holding(&drained(&calls)),
         [
-            ("silent", ">say it".to_owned()),
+            (
+                "silent",
+                "<blockquote expandable>say it</blockquote>".to_owned()
+            ),
             ("ring", "said it".to_owned()),
         ],
         "the answer is the last thing the turn says"
@@ -803,7 +827,7 @@ fn a_flush_landing_after_its_message_was_posted_rewrites_that_message() {
     assert_eq!(
         holding(&made),
         [
-            ("silent", ">go"),
+            ("silent", "<blockquote expandable>go</blockquote>"),
             // The flush that lost the race is written into the message it belongs to, and
             // so is the outcome of a call that reported after that message went out.
             ("silent", "on it now\n\n● **Bash**  `cargo test` **30ms**"),

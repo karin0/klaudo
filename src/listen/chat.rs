@@ -820,7 +820,7 @@ impl Machine {
         let anchor = match carried.map(|index| &self.opening[index].ask) {
             Some(Awaiting::Prompt(ask)) => {
                 let head = hook::Head::new(&dir, id, None);
-                let prompt = hook::compose(&head, "", "", &hook::quote(&ask.prompt())).markdown;
+                let prompt = hook::quoting(&head, None, &ask.prompt()).markdown;
                 self.telegram.send(place, &prompt, Sound::Silent, None)
             }
             _ => self.beckon(place, id, &dir, None),
