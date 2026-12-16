@@ -22,6 +22,10 @@ pub struct Config {
     pub attach_command: Option<PathBuf>,
     pub issues_command: Option<PathBuf>,
     pub web_listen: Option<SocketAddr>,
+    /// The skills of the command menu listed a second time, as a command that types
+    /// `/compact` once the skill's turn ends with an answer.
+    #[serde(default)]
+    pub compact_after: Vec<String>,
     /// Where the Bot API is reached, such as a local Bot API server, or the tests'
     /// stand-in.
     #[serde(default = "api_base")]

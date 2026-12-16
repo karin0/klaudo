@@ -48,6 +48,10 @@ attach_command = "/home/me/bin/attach"
 # The program `/issues` runs in the project's directory, with 10 seconds to finish.
 # Without it, `/issues` is left out of the command menu.
 issues_command = "/home/me/bin/issues"
+# The skills of the command menu listed a second time, as their commands followed by
+# `_compact`, which type `/compact` once the skill's turn ends with an answer. A name that
+# no skill of the menu has stops the daemon at start.
+compact_after = ["save-notes"]
 # The address the review page is served on.
 web_listen = "127.0.0.1:8080"
 # Where the Bot API is reached, such as a local Bot API server.

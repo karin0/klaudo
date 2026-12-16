@@ -44,7 +44,7 @@ use render::{code, took};
 use skills::Skill;
 use transcript::Transcript;
 pub use transcript::transcribed;
-use turn::{Ask, Closing, POLL, Stall, Thread, Turn};
+use turn::{Ask, Closing, POLL, Queued, Stall, Thread, Turn};
 use usage::{Limits, Status, Window};
 
 /// How long a session killed mid-turn keeps its message showing the turn as running.
@@ -170,10 +170,8 @@ pub fn run() {
     // for this daemon, however long registering its commands takes.
     let started =
         i64::try_from(now_millis() / 1000).expect("any u64 of milliseconds fits an i64 in seconds");
-    let path = directory.join("listen.sock");
-    let _ = fs::remove_file(&path);
-    let listener = UnixListener::bind(&path).expect("bind");
-    let (landed, arrivals) = channel();
+    // A hook that reaches the socket leaves its event to the daemon, so the settings are
+    // checked before the socket is bound.
     let telegram = Arc::new(Telegram::new());
     let (attach, issues) = (
         Program::new("attach_command", config().attach_command.as_ref()),
@@ -181,8 +179,15 @@ pub fn run() {
     );
     let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
     let names: Vec<_> = COMMANDS.iter().map(|&(command, _)| command).collect();
-    let skills: &'static [Skill] = skills::read(&home.join(".claude"), &names).leak();
+    let skills: &'static [Skill] =
+        skills::read(&home.join(".claude"), &names, &config().compact_after)
+            .unwrap_or_else(|error| panic!("compact_after: {error}"))
+            .leak();
     let (commands, guests) = menus(&attach, &issues, skills);
+    let path = directory.join("listen.sock");
+    let _ = fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).expect("bind");
+    let (landed, arrivals) = channel();
     let poller = Arc::clone(&telegram);
     let updates = landed.clone();
     std::thread::spawn(move || poll(&poller, &updates, &commands, &guests, started));
@@ -408,7 +413,7 @@ struct Session {
     /// The messages of prompts that were submitted while a turn was running. Claude
     /// Code reports such a prompt under the running turn's id and only reveals its own
     /// when that turn begins, so the order they were submitted in is what pairs them.
-    queued: VecDeque<Thread>,
+    queued: VecDeque<Queued>,
     /// What the daemon has typed into this session and not yet seen reported as a
     /// prompt.
     asked: VecDeque<Ask>,
@@ -431,6 +436,9 @@ struct Session {
     /// and `sdk-` followed by the interface for the Agent SDK or print mode.
     entrypoint: Option<String>,
     closing: Option<Closing>,
+    /// The thread of a compaction that a turn answered for, which the daemon types once the
+    /// session is idle.
+    compact: Option<Thread>,
 }
 
 /// What a `/resume` menu shows of a session and leads back to: the start of its latest
@@ -532,6 +540,7 @@ impl Session {
             transcript: None,
             entrypoint: None,
             closing: None,
+            compact: None,
         }
     }
 
@@ -1246,6 +1255,7 @@ mod tests {
                 name: format!("s{index}"),
                 command: format!("s{index}"),
                 description: String::new(),
+                compacts: false,
             })
             .collect();
         let none = Program::new("attach_command", None);

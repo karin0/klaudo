@@ -268,6 +268,7 @@ impl Machine {
             guest: from.guest,
             stalls: None,
             unreported: false,
+            compacts: false,
         };
         // A session that exited without saying so is resumed rather than typed into.
         self.sweep();
@@ -1047,6 +1048,7 @@ impl Machine {
         let prompt = !command(&ask.text)
             .is_some_and(|(name, argument)| runs(name, argument, ask.guest.is_some()));
         if prompt {
+            ask.compacts = invoked(&ask.text, self.skills).is_some_and(|skill| skill.compacts);
             let text = literal(&ask.text, self.skills);
             ask.text = match &ask.guest {
                 Some(guest) => {
@@ -1124,6 +1126,7 @@ impl Machine {
             guest: from.guest.clone(),
             stalls: None,
             unreported: false,
+            compacts: false,
         };
         let start = Start::Fork {
             origin: id.to_owned(),
@@ -1490,12 +1493,14 @@ fn literal(text: &str, skills: &[Skill]) -> String {
         return text.to_owned();
     }
     let end = text.find(char::is_whitespace).unwrap_or(text.len());
-    let word = &text[1..end];
-    let name = skills
-        .iter()
-        .find(|skill| skill.command == word)
-        .map_or(word, |skill| skill.name.as_str());
+    let name = invoked(text, skills).map_or(&text[1..end], |skill| skill.name.as_str());
     format!("`/{name}`{}", &text[end..])
+}
+
+/// The skill of `skills` whose command `text` starts with.
+fn invoked<'a>(text: &str, skills: &'a [Skill]) -> Option<&'a Skill> {
+    let (name, _) = command(text)?;
+    skills.iter().find(|skill| skill.command == name)
 }
 
 /// What `message`, whose text is `text`, types into a session: the part of a message it
@@ -1817,6 +1822,7 @@ mod tests {
             name: "code-review".to_owned(),
             command: "code_review".to_owned(),
             description: String::new(),
+            compacts: false,
         }];
         assert_eq!(literal("/code_review src", &skills), "`/code-review` src");
     }

@@ -196,6 +196,21 @@ than fit in the 100 commands Telegram takes in a menu. A bot command cannot hold
 once, when it starts, so a new skill appears in the menu after a restart. A guest's menu
 lists no skill, since a skill works with the user's access.
 
+Each skill that `compact_after` lists is listed a second time, as its command followed
+by `_compact`, under `Run /<skill>, then /compact`. That command types the skill as the
+skill's own command does, and once the skill's turn ends with an answer the daemon types
+`/compact`, so a skill that prepares a conversation for its compaction takes one message
+and can still run alone. Claude Code would keep a `/compact` typed during a turn in its
+queue, where Escape starts the compaction at once instead of cancelling it, so the daemon
+types it only once no turn runs and no prompt waits for one. A message sent while the
+skill runs therefore goes ahead of the compaction, and a turn that is interrupted or
+fails before the compaction starts drops it, the skill's own turn included. The
+compaction answers the message that asked for it. The skills are named in the config, since
+compacting is how the daemon delivers the skill and the skill itself works the same in a
+terminal. A name that no skill of the menu has, or a command it makes that is longer than
+the 32 characters of a bot command or already taken, stops the daemon at start, so
+renaming a skill cannot quietly end its compactions.
+
 ## Guests
 
 Only the `user` of the config is answered, in its groups or in that person's private chat

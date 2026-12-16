@@ -174,12 +174,22 @@ pub fn from_session(address: &str) -> serde_json::Value {
 /// A session the shell `script` runs on a terminal of its own, which the panes of the
 /// recording tmux show, with its pid. It stays running for half a minute.
 pub fn terminal(root: &Path) -> (Child, u32) {
-    let session = Command::new("script")
-        .args([
-            "-qc",
-            "tty > tty; echo $$ > pid; exec sleep 30",
-            "/dev/null",
-        ])
+    reporting_terminal(root, &[])
+}
+
+/// A session on a terminal of its own, as `terminal` starts, whose hooks report each of
+/// `later` from inside pane `%1`, as `gated` runs them.
+pub fn reporting_terminal(root: &Path, later: &[serde_json::Value]) -> (Child, u32) {
+    let run = format!(
+        "tty > tty; echo $$ > pid; {}exec sleep 30",
+        gated(root, later)
+    );
+    let session = within(root, "script")
+        .args(["-qc", &run, "/dev/null"])
+        .env("KLAUDO", env!("CARGO_BIN_EXE_klaudo"))
+        .env("SHELL", "/bin/sh")
+        .env("TMUX", format!("{},1,0", root.join("tmux.sock").display()))
+        .env("TMUX_PANE", "%1")
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -196,6 +206,23 @@ pub fn terminal(root: &Path) -> (Child, u32) {
         .parse()
         .expect("a pid");
     (session, pid)
+}
+
+/// The shell commands that report each of `later` through `$KLAUDO` once a file `go-N`
+/// appears beside the others within half a minute, where `N` is the event's position.
+pub fn gated(root: &Path, later: &[serde_json::Value]) -> String {
+    later
+        .iter()
+        .enumerate()
+        .map(|(index, later)| {
+            std::fs::write(root.join(format!("later-{index}.json")), later.to_string())
+                .expect("an event");
+            format!(
+                "timeout 30 sh -c 'until [ -e go-{index} ]; do sleep 0.1; done' && \"$KLAUDO\" < later-{index}.json; "
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat()
 }
 
 /// A throwaway root holding the runtime directory the daemon binds its socket in and

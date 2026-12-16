@@ -13,18 +13,22 @@ const BUNDLED: &[(&str, &str)] = &[("code-review", "Review the current diff for 
 
 /// The most characters Telegram lists a command under.
 const DESCRIPTION_MAX: usize = 256;
+/// The most characters a bot command holds.
+const COMMAND_MAX: usize = 32;
 
 /// What the line of each skill in the menu opens with, which tells it from the daemon's
 /// commands.
 const MARK: &str = "Skill: ";
 
-/// A skill and the bot command the menu lists it as.
+/// A skill and a bot command the menu lists it as.
 pub(super) struct Skill {
     pub(super) name: String,
     /// The name with each `-` as `_`, since a bot command takes only lowercase letters,
     /// digits and underscores.
     pub(super) command: String,
     pub(super) description: String,
+    /// Whether the daemon types `/compact` once the skill's turn ends with an answer.
+    pub(super) compacts: bool,
 }
 
 /// The frontmatter of a `SKILL.md`.
@@ -46,8 +50,15 @@ fn invocable() -> bool {
 
 /// The skills of the Claude Code config directory `config` that a message can invoke, in
 /// the order of their names, followed by the bundled ones, each command listed once and
-/// none of `taken`, so a skill of the directory shadows a bundled one.
-pub(super) fn read(config: &Path, taken: &[&str]) -> Vec<Skill> {
+/// none of `taken`, so a skill of the directory shadows a bundled one. Each skill named in
+/// `compacting` is listed a second time right after itself, as its command followed by
+/// `_compact`, which compacts. A name there that none of them has, or a command it makes
+/// that is too long or taken, is the error.
+pub(super) fn read(
+    config: &Path,
+    taken: &[&str],
+    compacting: &[String],
+) -> Result<Vec<Skill>, String> {
     let mut skills: Vec<Skill> = match fs::read_dir(config.join("skills")) {
         Ok(entries) => entries
             .filter_map(|entry| skill(&entry.ok()?.path()))
@@ -72,7 +83,29 @@ pub(super) fn read(config: &Path, taken: &[&str]) -> Vec<Skill> {
         }
         fresh
     });
-    skills
+    for name in compacting {
+        let at = skills
+            .iter()
+            .position(|skill| &skill.name == name)
+            .ok_or_else(|| format!("{name} is no skill of the command menu"))?;
+        let command = format!("{}_compact", skills[at].command);
+        if command.len() > COMMAND_MAX {
+            return Err(format!("/{command} is longer than a bot command"));
+        }
+        if !seen.insert(command.clone()) {
+            return Err(format!("/{command} is already a command"));
+        }
+        skills.insert(
+            at + 1,
+            Skill {
+                name: name.clone(),
+                command,
+                description: format!("Run /{name}, then /compact"),
+                compacts: true,
+            },
+        );
+    }
+    Ok(skills)
 }
 
 /// The skill in `dir`, if its `SKILL.md` lets its user and Claude invoke it.
@@ -96,7 +129,7 @@ fn skill(dir: &Path) -> Option<Skill> {
 /// A skill whose name makes no bot command stays out of the menu.
 fn listed(name: String, description: &str) -> Option<Skill> {
     let command = name.replace('-', "_");
-    let valid = (1..=32).contains(&command.len())
+    let valid = (1..=COMMAND_MAX).contains(&command.len())
         && command
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_');
@@ -117,6 +150,7 @@ fn listed(name: String, description: &str) -> Option<Skill> {
         name,
         command,
         description,
+        compacts: false,
     })
 }
 
@@ -184,7 +218,7 @@ mod tests {
             fs::create_dir_all(&dir).expect("a skill directory");
             fs::write(dir.join("SKILL.md"), format!("---\n{front}\n---\n")).expect("a skill");
         }
-        let skills = read(config.path(), &["usage"]);
+        let skills = read(config.path(), &["usage"], &[]).expect("no skill to compact after");
         let listed: Vec<_> = skills
             .iter()
             .map(|skill| (skill.command.as_str(), skill.description.as_str()))
@@ -192,5 +226,64 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0], ("code_review", "Skill: Mine."));
         assert_eq!(listed[1].0, "sync");
+    }
+
+    #[test]
+    fn a_skill_named_to_compact_is_listed_again_as_its_compacting_command() {
+        let config = tempfile::tempdir().expect("a directory");
+        for name in ["sync", "sync-compact", "twenty-four-characters-x"] {
+            let dir = config.path().join("skills").join(name);
+            fs::create_dir_all(&dir).expect("a skill directory");
+            fs::write(dir.join("SKILL.md"), "---\n---\n").expect("a skill");
+        }
+        let read = |names: &[&str]| {
+            let names: Vec<_> = names.iter().map(|&name| name.to_owned()).collect();
+            read(config.path(), &[], &names)
+        };
+        let skills = read(&["twenty-four-characters-x"]).expect("a command of 32 characters");
+        let listed: Vec<_> = skills
+            .iter()
+            .map(|skill| {
+                (
+                    skill.name.as_str(),
+                    skill.command.as_str(),
+                    skill.description.as_str(),
+                    skill.compacts,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed[1..4],
+            [
+                ("sync-compact", "sync_compact", "Skill: sync-compact", false),
+                (
+                    "twenty-four-characters-x",
+                    "twenty_four_characters_x",
+                    "Skill: twenty-four-characters-x",
+                    false
+                ),
+                (
+                    "twenty-four-characters-x",
+                    "twenty_four_characters_x_compact",
+                    "Run /twenty-four-characters-x, then /compact",
+                    true
+                ),
+            ]
+        );
+        assert_eq!(
+            read(&["gone"]).err().as_deref(),
+            Some("gone is no skill of the command menu")
+        );
+        assert_eq!(
+            read(&["sync"]).err().as_deref(),
+            Some("/sync_compact is already a command")
+        );
+        let dir = config.path().join("skills/twenty-four-characters-xyz");
+        fs::create_dir_all(&dir).expect("a skill directory");
+        fs::write(dir.join("SKILL.md"), "---\n---\n").expect("a skill");
+        assert_eq!(
+            read(&["twenty-four-characters-xyz"]).err().as_deref(),
+            Some("/twenty_four_characters_xyz_compact is longer than a bot command")
+        );
     }
 }

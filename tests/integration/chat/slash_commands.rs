@@ -1,7 +1,14 @@
+use std::ops::Range;
+use std::path::Path;
+use std::process::Child;
+use std::sync::mpsc::Receiver;
+
 use serde_json::json;
+use tempfile::TempDir;
 
 use crate::common::{
-    GROUP, GUEST, OWNER, daemon, from_session, guested, prepare, terminal, wait_for,
+    Call, Chat, Daemon, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, from_session,
+    guested, klaudo, prepare, project, reporting_terminal, terminal, wait_for,
 };
 
 /// The commands Klaŭdo answers are listed in the command menu of each chat, for the
@@ -110,4 +117,154 @@ fn the_skills_are_listed_for_the_user_and_typed_by_their_names() {
     let mut session = session;
     let _ = session.kill();
     let _ = session.wait();
+}
+
+/// A session of the skill `sync`, which `compact_after` lists, that reports each of
+/// `later` once `go` lets it, and the message `command` that went to it.
+fn compacting(
+    command: &str,
+    later: &[serde_json::Value],
+) -> (TempDir, Receiver<Call>, Chat, Child, Daemon) {
+    let (temporary, calls, chat) = prepare("compact-after");
+    let root = temporary.path();
+    let skill = root.join("home/.claude/skills/sync");
+    std::fs::create_dir_all(&skill).expect("a skill directory");
+    std::fs::write(skill.join("SKILL.md"), "---\nname: sync\n---\n").expect("a skill");
+    configure(root, &json!({"compact_after": ["sync"]}));
+    let later: Vec<_> = later
+        .iter()
+        .map(|later| {
+            let mut event = later.clone();
+            event["session_id"] = json!("0123456789abcdef");
+            event["cwd"] = json!(project(root));
+            if event["prompt_id"].is_null() {
+                event["prompt_id"] = json!("p1");
+            }
+            event
+        })
+        .collect();
+    let (session, pid) = reporting_terminal(root, &later);
+    let daemon = guested(root, pid);
+    chat.replies(GROUP, OWNER, command, &from_session("01234567"));
+    wait_for(|| root.join("typed").exists(), "the skill was never typed");
+    (temporary, calls, chat, session, daemon)
+}
+
+/// Lets the session of `compacting` report the events at `events`.
+fn go(root: &Path, events: Range<usize>) {
+    for index in events {
+        std::fs::write(root.join(format!("go-{index}")), "").expect("a go");
+    }
+}
+
+fn typed(root: &Path) -> String {
+    std::fs::read_to_string(root.join("typed")).expect("typed")
+}
+
+fn ending(end: &str) -> serde_json::Value {
+    json!({"hook_event_name": end, "last_assistant_message": "synced"})
+}
+
+fn submitted() -> serde_json::Value {
+    json!({"hook_event_name": "UserPromptSubmit", "prompt": "`/sync`"})
+}
+
+/// A skill that `compact_after` lists compacts nothing through its own command, nor
+/// through its compacting command when its turn fails.
+#[test]
+fn a_skill_alone_or_a_failed_turn_compacts_nothing() {
+    for (command, end) in [
+        ("/sync@klaudo_bot", "Stop"),
+        ("/sync_compact@klaudo_bot", "StopFailure"),
+    ] {
+        let (temporary, calls, _chat, mut session, daemon) =
+            compacting(command, &[submitted(), ending(end)]);
+        go(temporary.path(), 0..2);
+        collect(&calls, |call| call.markdown.ends_with("synced"));
+        std::thread::sleep(GRACE);
+        assert_eq!(
+            typed(temporary.path()),
+            "`/sync`",
+            "{command} ending in {end}"
+        );
+        drop(daemon);
+        let _ = session.kill();
+        let _ = session.wait();
+    }
+}
+
+/// A skill listed in `compact_after` is listed a second time, as a command that types
+/// `/compact` once the skill's turn ends with an answer and no turn runs or waits, so a
+/// prompt submitted while the skill runs goes first. The compaction answers the message
+/// that asked for it.
+#[test]
+fn a_compacting_command_types_compact_once_the_skill_answers() {
+    let later = [
+        submitted(),
+        json!({"hook_event_name": "UserPromptSubmit", "prompt": "more"}),
+        ending("Stop"),
+        json!({"hook_event_name": "Stop", "prompt_id": "p2", "last_assistant_message": "more done"}),
+        json!({"hook_event_name": "PreCompact", "trigger": "manual"}),
+        json!({"hook_event_name": "PostCompact", "trigger": "manual", "compact_summary": "<summary>all</summary>"}),
+    ];
+    let (temporary, calls, chat, mut session, daemon) =
+        compacting("/sync_compact@klaudo_bot", &later);
+    let root = temporary.path();
+    let listed = chat.menus()[0]["commands"].to_string();
+    assert!(
+        listed.contains(
+            r#"{"command":"sync","description":"Skill: sync"},{"command":"sync_compact","description":"Run /sync, then /compact"}"#
+        ),
+        "{listed}"
+    );
+    go(root, 0..3);
+    collect(&calls, |call| call.markdown.ends_with("synced"));
+    std::thread::sleep(GRACE);
+    assert_eq!(
+        typed(root),
+        "`/sync`",
+        "/compact was typed while a prompt waited"
+    );
+    go(root, 3..4);
+    wait_for(
+        || typed(root).ends_with("/compact"),
+        "/compact was never typed",
+    );
+    assert_eq!(typed(root), "`/sync`/compact");
+    go(root, 4..6);
+    let made = collect(&calls, |call| {
+        call.label == "sendRichMessage ring" && call.markdown.contains("#compact")
+    });
+    let answer = made
+        .iter()
+        .find(|call| call.label == "sendRichMessage ring" && call.markdown.contains("#compact"))
+        .expect("the compaction's answer");
+    assert_eq!(answer.reply["message_id"], 9000);
+    drop(daemon);
+    let _ = session.kill();
+    let _ = session.wait();
+}
+
+/// A name in `compact_after` that no skill of the menu has stops the daemon at start,
+/// before it binds the socket a hook would leave its event at.
+#[test]
+fn a_daemon_stops_when_compact_after_names_no_skill() {
+    let (temporary, _calls, _chat) = prepare("compact-after-unknown");
+    let root = temporary.path();
+    configure(root, &json!({"compact_after": ["gone"]}));
+    let daemon = std::cell::RefCell::new(
+        klaudo(root)
+            .arg("listen")
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run the daemon"),
+    );
+    let exited = || daemon.borrow_mut().try_wait().expect("the daemon's state");
+    wait_for(|| exited().is_some(), "the daemon never stopped");
+    assert!(!exited().expect("the daemon's exit").success());
+    let mut log = String::new();
+    let stderr = daemon.borrow_mut().stderr.take().expect("the log");
+    std::io::Read::read_to_string(&mut { stderr }, &mut log).expect("the log");
+    assert!(log.contains("compact_after: gone"), "{log}");
+    assert!(!root.join("run/klaudo/listen.sock").exists());
 }

@@ -258,6 +258,8 @@ pub(super) struct Ask {
     /// its own or a shell command, which it has done once its input box no longer holds
     /// the text.
     pub(super) unreported: bool,
+    /// Whether the daemon types `/compact` once the turn of the text ends with an answer.
+    pub(super) compacts: bool,
 }
 
 /// A step the daemon takes for typed text that Claude Code has yet to take in, and when.
@@ -278,6 +280,14 @@ impl Stall {
 }
 
 impl Ask {
+    /// The thread the answer to the text replies into: the message that carried it.
+    pub(super) fn thread(&self) -> Thread {
+        Thread {
+            place: self.place,
+            prompt: Some(self.message),
+        }
+    }
+
     /// The text followed by a line per file. Claude Code turns a paste that is one
     /// image's path alone into an attachment, which leaves the prompt it reports
     /// unlike the text typed, so each path goes in a code span.
@@ -294,6 +304,14 @@ impl Ask {
     }
 }
 
+/// A prompt submitted while a turn was running, waiting for its own turn to begin.
+#[derive(Clone, Copy)]
+pub(super) struct Queued {
+    thread: Thread,
+    /// Whether the daemon types `/compact` once that turn ends with an answer.
+    compacts: bool,
+}
+
 /// One turn, from the event that started it to its Stop.
 pub(super) struct Turn {
     pub(super) prompt_id: String,
@@ -301,6 +319,7 @@ pub(super) struct Turn {
     seed: u64,
     pub(super) started: Instant,
     pub(super) thread: Thread,
+    compacts: bool,
     /// The message at the foot of the turn, carrying the open segment and the status
     /// line. The segment that finishes in it takes it, and the next one opens another.
     pub(super) live: Option<i64>,
@@ -333,14 +352,15 @@ impl Turn {
         self.start.as_ref().map(|start| start.head.clone())
     }
 
-    fn new(prompt_id: String, thread: Thread, dir: &Path) -> Self {
+    fn new(prompt_id: String, queued: Queued, dir: &Path) -> Self {
         Self {
             start: changes::start(dir),
             segment: Some(Segment::new()),
             seed: seed(&prompt_id),
             prompt_id,
             started: Instant::now(),
-            thread,
+            thread: queued.thread,
+            compacts: queued.compacts,
             live: None,
             sealed: Vec::new(),
             waiting: VecDeque::new(),
@@ -469,11 +489,12 @@ impl Machine {
         );
         // A prompt the daemon typed is already in the chat as the message that asked
         // for it, and that message is what the turn replies to.
-        let thread = if let Some(thread) = typed {
-            if let Some(prompt) = thread.prompt {
-                self.telegram.acknowledge(thread.place.chat, prompt);
+        let queued = if let Some(ask) = typed {
+            self.telegram.acknowledge(ask.place.chat, ask.message);
+            Queued {
+                thread: ask.thread(),
+                compacts: ask.compacts,
             }
-            thread
         } else {
             // A prompt that starts its turn at once reports that turn's id; a
             // queued one reports the running turn's, and its own is only revealed
@@ -488,9 +509,13 @@ impl Machine {
             let message = hook::message(event, &head, "", links.as_ref());
             let place = session.home(&self.telegram);
             // The phone's owner asked this, so it arrives without a sound.
-            Thread {
+            let thread = Thread {
                 place,
                 prompt: self.telegram.post(place, &message, Sound::Silent, None),
+            };
+            Queued {
+                thread,
+                compacts: false,
             }
         };
         let Some(session) = self.sessions.get_mut(id) else {
@@ -500,13 +525,13 @@ impl Machine {
             unreminded(event.prompt.as_deref().unwrap_or_default()),
             PROMPT_MAX,
         );
-        session.left(thread.place, thread.prompt);
+        session.left(queued.thread.place, queued.thread.prompt);
         if running {
-            session.queued.push_back(thread);
+            session.queued.push_back(queued);
         } else {
             session.turn = Some(Turn::new(
                 event.prompt_id.clone().unwrap_or_default(),
-                thread,
+                queued,
                 &session.dir,
             ));
         }
@@ -534,11 +559,14 @@ impl Machine {
             return false;
         };
         let place = session.home(&self.telegram);
-        let thread = session.queued.pop_front().unwrap_or(Thread {
-            place,
-            prompt: None,
+        let queued = session.queued.pop_front().unwrap_or(Queued {
+            thread: Thread {
+                place,
+                prompt: None,
+            },
+            compacts: false,
         });
-        session.turn = Some(Turn::new(named.to_owned(), thread, &session.dir));
+        session.turn = Some(Turn::new(named.to_owned(), queued, &session.dir));
         true
     }
 
@@ -986,14 +1014,21 @@ impl Machine {
         if let Some(line) = line {
             answer.markdown = format!("{}\n\n{line}", answer.markdown);
         }
+        // Only Stop is answered with figures, and only it has a turn's end written. A turn
+        // that failed leaves nothing for a compaction to keep.
+        let stopped = event.hook_event_name == "Stop";
+        if !stopped {
+            session.compact = None;
+        } else if turn.compacts {
+            session.compact = Some(turn.thread);
+        }
         let closing = Closing {
             answer,
             thread: turn.thread,
             live: turn.live,
             until: Instant::now() + CLOSE_WAIT,
         };
-        // Only Stop is answered with figures, and only it has a turn's end written.
-        if event.hook_event_name == "Stop" {
+        if stopped {
             session.closing = Some(closing);
             self.close(id, false);
         } else {
@@ -1003,7 +1038,8 @@ impl Machine {
 
     /// Posts the answer waiting to close a turn of session `id`, under the figures of the
     /// turn, once the transcript records its end, `CLOSE_WAIT` has passed, or `now` asks
-    /// for it because the session moved on.
+    /// for it because the session moved on. A session that has not moved on may be idle
+    /// for the compaction it has pending.
     pub(super) fn close(&mut self, id: &str, now: bool) {
         let Some(session) = self.sessions.get_mut(id) else {
             return;
@@ -1023,6 +1059,9 @@ impl Machine {
             closing.answer.markdown = format!("{}\n\n{line}", closing.answer.markdown);
         }
         self.answer(id, &closing);
+        if !now {
+            self.compact_when_idle(id);
+        }
     }
 
     fn answer(&mut self, id: &str, closing: &Closing) {
@@ -1042,6 +1081,43 @@ impl Machine {
         // it goes rather than standing above the one that repeats it.
         if let Some(live) = closing.live {
             self.telegram.delete(thread.place.chat, live);
+        }
+    }
+
+    /// Types `/compact` into session `id` for the compaction it has pending, once no turn
+    /// runs and no prompt waits for one, since Escape starts a `/compact` waiting in
+    /// Claude Code's queue at once, where `/stop` would mean to cancel it.
+    fn compact_when_idle(&mut self, id: &str) {
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        if session.turn.is_some() || !session.queued.is_empty() {
+            return;
+        }
+        let Some(thread) = session.compact.take() else {
+            return;
+        };
+        let typed = self.terminal(id).and_then(|pane| {
+            pane.deliver("/compact")
+                .map_err(|error| format!("tmux: {}", hook::prose(&error)))
+        });
+        if let Err(error) = typed {
+            return self.say(thread.place, &error);
+        }
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        if let Some(message) = thread.prompt {
+            session.asked.push_back(Ask {
+                text: "/compact".to_owned(),
+                files: Vec::new(),
+                place: thread.place,
+                message,
+                guest: None,
+                stalls: None,
+                unreported: false,
+                compacts: false,
+            });
         }
     }
 
@@ -1351,6 +1427,7 @@ impl Machine {
             return;
         };
         session.done = Some(turn.prompt_id.clone());
+        session.compact = None;
         if let Some(transcript) = &mut session.transcript {
             transcript.ended();
         }
@@ -1426,10 +1503,10 @@ fn counted(summary: &Summary) -> String {
     )
 }
 
-/// The chat message that carried a prompt, when the daemon is the one that typed it.
+/// What the daemon typed as a prompt, when the daemon is the one that typed it.
 /// Anything asked before the match never reached a prompt, so it goes with the match,
 /// except unreported text whose input box the daemon has yet to check.
-fn pair(asked: &mut VecDeque<Ask>, prompt: &str) -> Option<Thread> {
+fn pair(asked: &mut VecDeque<Ask>, prompt: &str) -> Option<Ask> {
     let at = asked.iter().position(|ask| ask.text == prompt)?;
     let mut before: Vec<Ask> = asked.drain(..=at).collect();
     let matched = before.pop()?;
@@ -1440,10 +1517,7 @@ fn pair(asked: &mut VecDeque<Ask>, prompt: &str) -> Option<Thread> {
     for ask in unchecked {
         asked.push_front(ask);
     }
-    Some(Thread {
-        place: matched.place,
-        prompt: Some(matched.message),
-    })
+    Some(matched)
 }
 
 /// The command `/<name>` the daemon typed into a session and Claude Code has yet to carry
@@ -1461,7 +1535,7 @@ fn typed<'a>(asked: &'a VecDeque<Ask>, name: &str) -> Option<&'a Ask> {
 /// it out, along with everything typed before it.
 pub(super) fn take_typed(asked: &mut VecDeque<Ask>, name: &str) -> Option<Thread> {
     let text = typed(asked, name)?.text.clone();
-    pair(asked, &text)
+    pair(asked, &text).as_ref().map(Ask::thread)
 }
 
 /// Where a turn starts in the list of status words, so two turns running at once do not
@@ -1571,19 +1645,14 @@ mod tests {
             guest: None,
             stalls: None,
             unreported: false,
+            compacts: false,
         };
         let mut asked = VecDeque::from([ask("first", 1), ask("second", 2)]);
-        assert_eq!(
-            pair(&mut asked, "second"),
-            Some(Thread {
-                place: HERE,
-                prompt: Some(2)
-            })
-        );
+        assert_eq!(pair(&mut asked, "second").map(|ask| ask.message), Some(2));
         assert!(asked.is_empty());
 
         let mut asked = VecDeque::from([ask("from the phone", 3)]);
-        assert_eq!(pair(&mut asked, "typed in the terminal"), None);
+        assert!(pair(&mut asked, "typed in the terminal").is_none());
         assert_eq!(asked.len(), 1);
     }
 
@@ -1598,6 +1667,7 @@ mod tests {
                 guest: None,
                 stalls: None,
                 unreported: false,
+                compacts: false,
             }));
             typed(&asked, "compact").map(|ask| ask.message)
         };
