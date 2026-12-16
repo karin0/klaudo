@@ -38,7 +38,7 @@ use crate::telegram::{Place, Sound, Telegram};
 use crate::tmux::{self, Pane, Start};
 use crate::web::{self, Links};
 
-use chat::{ATTACH, COMMANDS, ISSUES, tilde};
+use chat::{ATTACH, COMMANDS, EXIT, ISSUES, tilde};
 use program::Program;
 use render::{code, took};
 use skills::Skill;
@@ -341,7 +341,8 @@ type Menu = Vec<(&'static str, &'static str)>;
 const MENU_COMMANDS_MAX: usize = 100;
 
 /// The command menus of the user and of each guest. A command running a program is left
-/// out where the program is not set, and from a guest's menu, since a guest is refused it.
+/// out where the program is not set, and from a guest's menu with `/exit`, since a guest is
+/// refused them.
 /// The skills follow in the user's menu alone, since they work with the user's access, as
 /// many as the menu has room for.
 fn menus(attach: &Program, issues: &Program, skills: &'static [Skill]) -> (Menu, Menu) {
@@ -357,7 +358,7 @@ fn menus(attach: &Program, issues: &Program, skills: &'static [Skill]) -> (Menu,
     let guests = commands
         .iter()
         .copied()
-        .filter(|&(command, _)| ![ATTACH, ISSUES].contains(&command))
+        .filter(|&(command, _)| ![ATTACH, ISSUES, EXIT].contains(&command))
         .collect();
     let room = MENU_COMMANDS_MAX - commands.len();
     if skills.len() > room {
@@ -550,6 +551,18 @@ impl Session {
     /// outside tmux has no window to close.
     fn idle_until(&self, idle: u64) -> Option<u64> {
         (self.turn.is_none() && self.pane.is_some()).then_some(self.idle_since + idle)
+    }
+
+    /// True while closing its window would cut short work it has taken on: a turn, a
+    /// compaction running or due, a prompt typed or queued and not yet begun, or a
+    /// command it started that still runs.
+    fn busy(&self) -> bool {
+        self.turn.is_some()
+            || self.compaction.is_some()
+            || self.compact.is_some()
+            || !self.asked.is_empty()
+            || !self.queued.is_empty()
+            || tmux::has_children(self.process.pid)
     }
 
     fn left(&mut self, place: Place, message: Option<i64>) {

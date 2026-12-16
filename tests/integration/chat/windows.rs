@@ -889,3 +889,111 @@ fn cancel_closes_the_reply_box_in_its_topic() {
     assert!(made.iter().all(|call| call.label != "deleteMessage"));
     drop(daemon);
 }
+
+/// Seeds a session in a window of the daemon's tmux session for each process of
+/// `processes`, and one outside tmux.
+fn seed_windows(root: &std::path::Path, processes: &[u32]) {
+    let running = |index: usize, pid: u32, pane: serde_json::Value| {
+        json!({
+            "id": format!("{index}{:015}", 0),
+            "dir": project(root),
+            "pid": pid,
+            "started": started(pid),
+            "pane": pane,
+            "idle_since": now() * 1000,
+            "trail": {"prompt": "", "last": null},
+        })
+    };
+    let mut sessions: Vec<_> = processes
+        .iter()
+        .enumerate()
+        .map(|(index, &pid)| {
+            let pane = json!({"server": root.join("tmux.sock"), "id": format!("%{index}")});
+            running(index + 1, pid, pane)
+        })
+        .collect();
+    sessions.push(running(9, std::process::id(), serde_json::Value::Null));
+    seed_state(root, &serde_json::Value::Array(sessions));
+}
+
+/// `/exit` closes the window of every conversation in a window the daemon opened, which
+/// ends it, marks the message and says how many it ended.
+#[test]
+fn exit_closes_every_window_the_daemon_opened() {
+    let (temporary, calls, chat) = prepare("exit");
+    let root = temporary.path();
+    let mut idle: Vec<_> = (0..2)
+        .map(|_| {
+            Command::new("sleep")
+                .arg("10")
+                .spawn()
+                .expect("an idle session")
+        })
+        .collect();
+    seed_windows(
+        root,
+        &idle.iter().map(std::process::Child::id).collect::<Vec<_>>(),
+    );
+    let daemon = daemon(root);
+
+    chat.says(GROUP, OWNER, "/exit");
+    let made = collect(&calls, |call| call.label.starts_with("sendRichMessage"));
+    drop(daemon);
+    for session in &mut idle {
+        let _ = session.kill();
+        let _ = session.wait();
+    }
+    let log = std::fs::read_to_string(root.join("tmux.log")).expect("the log");
+    let closed: Vec<_> = log
+        .lines()
+        .filter(|line| line.starts_with("kill"))
+        .collect();
+    assert_eq!(closed, ["kill-pane -t %0", "kill-pane -t %1"]);
+    assert!(made.iter().any(|call| call.label == "setMessageReaction"));
+    let said: Vec<_> = made
+        .iter()
+        .filter(|call| call.label.starts_with("sendRichMessage"))
+        .map(|call| call.markdown.as_str())
+        .collect();
+    assert_eq!(said, ["closed the windows of 2 conversations"]);
+}
+
+/// `/exit` closes no window while a conversation in one is busy, and lists the busy ones.
+#[test]
+fn exit_closes_nothing_while_a_conversation_is_busy() {
+    let (temporary, calls, chat) = prepare("exit-busy");
+    let root = temporary.path();
+    let idle = Command::new("sleep")
+        .arg("10")
+        .spawn()
+        .expect("an idle session");
+    let busy = Command::new("sh")
+        .args(["-c", "sleep 10 & wait"])
+        .spawn()
+        .expect("a session running a command");
+    seed_windows(root, &[idle.id(), busy.id()]);
+    let daemon = daemon(root);
+
+    chat.says(GROUP, OWNER, "/exit");
+    let made = collect(&calls, |call| call.label.starts_with("sendRichMessage"));
+    drop(daemon);
+    for mut session in [idle, busy] {
+        let _ = session.kill();
+        let _ = session.wait();
+    }
+    let log = std::fs::read_to_string(root.join("tmux.log")).unwrap_or_default();
+    assert!(!log.contains("kill"), "tmux was called with {log}");
+    assert!(made.iter().all(|call| call.label != "setMessageReaction"));
+    let said: Vec<_> = made
+        .iter()
+        .filter(|call| call.label.starts_with("sendRichMessage"))
+        .map(|call| call.markdown.as_str())
+        .collect();
+    let dir = project(root).display().to_string();
+    assert_eq!(
+        said,
+        [format!(
+            "closed no window, since these are busy: `20000000` in `{dir}`"
+        )]
+    );
+}

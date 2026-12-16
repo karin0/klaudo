@@ -33,6 +33,7 @@ pub(super) const ISSUES: &str = "issues";
 const STOP: &str = "stop";
 const BACKGROUND: &str = "background";
 const REWIND: &str = "rewind";
+pub(super) const EXIT: &str = "exit";
 
 const CANCEL: &str = "cancel";
 /// What the button confirming a branch of a session outside tmux carries ahead of its id.
@@ -93,7 +94,14 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
         CANCEL,
         "Close the reply box an earlier message keeps opening",
     ),
+    (
+        EXIT,
+        "End every conversation in a window the bot opened, unless one is busy",
+    ),
 ];
+
+/// What a guest's `/exit` is answered with.
+const EXIT_GUEST: &str = "a guest cannot end the conversations";
 
 /// What a message reaching no session is answered with.
 pub(super) const NOTHING_RAN: &str = "no session has run here; `/new <directory>` opens one";
@@ -218,6 +226,12 @@ impl Machine {
             Some((CANCEL, "")) => {
                 self.telegram.unanchor(place, "closed the reply box");
             }
+            Some((EXIT, "")) if from.guest.is_some() => {
+                self.say(place, EXIT_GUEST);
+            }
+            Some((EXIT, "")) => {
+                self.exit(place, carrier);
+            }
             Some((ISSUES, _)) if from.guest.is_some() => {
                 self.say(place, issues::GUEST);
             }
@@ -235,6 +249,69 @@ impl Machine {
             _ => return false,
         }
         true
+    }
+
+    /// `/exit` closes the window of every session in a window the daemon opened, which
+    /// ends the session, so a reply resumes it on the Claude Code installed by then. While
+    /// any of them is busy, or a window has yet to start its session, it closes none and
+    /// lists those instead. Another window in the daemon's tmux session, such as one the
+    /// user opened there, stays open. The message `asked` is marked once every window is
+    /// closed.
+    fn exit(&mut self, place: Place, asked: i64) {
+        let owned: Vec<(&String, &Session)> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.pane.as_ref().is_some_and(Pane::owned))
+            .collect();
+        let busy: Vec<String> = owned
+            .iter()
+            .filter(|(_, session)| session.busy())
+            .map(|(id, session)| {
+                format!(
+                    "{} in {}",
+                    code(&hook::address(id, None)),
+                    code(&tilde(&session.dir))
+                )
+            })
+            .chain(
+                self.opening
+                    .iter()
+                    .map(|opening| format!("a window starting in {}", code(&tilde(&opening.dir)))),
+            )
+            .collect();
+        if !busy.is_empty() {
+            let text = format!(
+                "closed no window, since these are busy: {}",
+                busy.join(", ")
+            );
+            return self.say(place, &text);
+        }
+        if owned.is_empty() {
+            return self.say(place, "no window the bot opened is open");
+        }
+        let ended = owned.len();
+        let failed: Vec<String> = owned
+            .iter()
+            .filter_map(|(id, session)| {
+                let pane = session.pane.as_ref().expect("an owned pane");
+                let error = pane.close().err()?;
+                Some(format!(
+                    "{}: {}",
+                    code(&hook::address(id, None)),
+                    hook::prose(&error)
+                ))
+            })
+            .collect();
+        if !failed.is_empty() {
+            return self.say(place, &format!("tmux: {}", failed.join(", ")));
+        }
+        self.telegram.acknowledge(place.chat, asked);
+        let noun = if ended == 1 {
+            "conversation"
+        } else {
+            "conversations"
+        };
+        self.say(place, &format!("closed the windows of {ended} {noun}"));
     }
 
     /// A message from the chat, or the messages of an album, which go as one. What the

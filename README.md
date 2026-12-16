@@ -115,6 +115,7 @@ resumed first. A photo or a file sent in the chat reaches the session as its pat
 | `/issues [text]` | List the project's issues, or file the text as one. |
 | `/attach` | Open the conversation's terminal on another device. |
 | `/cancel` | Close the reply box an earlier message keeps opening. |
+| `/exit` | End every conversation in a window the bot opened, so each resumes on the Claude Code installed since. |
 
 `/compact`, `/branch` without a path, and `/model`, `/effort` and `/rename` with an
 argument reach Claude Code as typed. Any other message starting with a slash reaches
