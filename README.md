@@ -146,10 +146,12 @@ and the directory stays trusted. A window whose Claude Code exits before the ses
 starts shows the chat what Claude Code printed.
 
 In a group, the bot receives messages that are not replies to it only once privacy mode
-is off in BotFather's `/setprivacy` or the bot is an admin, and it opens topics only with
-the `can_manage_topics` right.
+is off in BotFather's `/setprivacy` or the bot is an admin, and it opens topics, or sets
+the icon of a topic another member opened, only with the `can_manage_topics` right.
 
 A private chat is split into topics once topic mode is on for the bot in BotFather, and
 each project then gets a topic of its own. The daemon notices the change after a restart.
+A topic shows 💡 as its icon while one of its sessions runs, and the default icon once
+they have all exited, so a reply there resumes one.
 Topic mode slows the whole private chat, so a reply to `/new` can show several seconds
 later than without it.

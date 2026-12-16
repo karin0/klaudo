@@ -261,6 +261,129 @@ fn a_project_moved_to_another_forum_takes_its_sessions_into_a_topic_there() {
     drop(daemon);
 }
 
+/// A session of a test, running in topic `topic` of the group, and the record of the
+/// topics the daemon gave the running icon, as it left them.
+fn lit_in(root: &Path, topic: i64, shown: &[i64]) -> &'static str {
+    let id = "0123456789abcdef";
+    seed_state(
+        root,
+        &json!([{
+            "id": id,
+            "dir": project(root),
+            "pid": std::process::id(),
+            "started": started(std::process::id()),
+            "pane": null,
+            "idle_since": 0,
+            "trail": {"prompt": "", "last": {"place": {"chat": GROUP, "topic": topic}, "message": 5, "at": 0}},
+        }]),
+    );
+    let shown: Vec<_> = shown.iter().map(|&topic| json!([GROUP, topic])).collect();
+    std::fs::write(
+        root.join("state/klaudo/icons.json"),
+        json!(shown).to_string(),
+    )
+    .expect("the icons");
+    id
+}
+
+/// Waits until the topic icons `chat` has accepted are `icons`, each as `(topic, icon)`.
+fn shown(chat: &Chat, icons: &[(i64, &str)]) {
+    let icons: Vec<_> = icons
+        .iter()
+        .map(|&(topic, icon)| (GROUP, topic, icon.to_owned()))
+        .collect();
+    wait_for(
+        || chat.icons() == icons,
+        &format!("icons {icons:?}, got {:?}", chat.icons()),
+    );
+}
+
+/// In a forum, a topic shows the running icon while a session runs there and the
+/// default icon once none does. A daemon that starts gives the running icon to each topic
+/// where a session runs, and the default icon to each other topic it had given the
+/// running icon.
+#[test]
+fn a_topic_shows_whether_a_session_runs_there() {
+    let (temporary, _calls, chat) = prepare("topic-icon");
+    let root = temporary.path();
+    chat.forum.store(true, Ordering::Relaxed);
+    let running = lit_in(root, 77, &[99]);
+    let daemon = daemon(root);
+    shown(&chat, &[(77, "bulb"), (99, "")]);
+
+    hook(
+        root,
+        &json!({"hook_event_name": "SessionEnd", "session_id": running, "cwd": project(root)}),
+    );
+    shown(&chat, &[(77, "bulb"), (99, ""), (77, "")]);
+
+    hook(
+        root,
+        &json!({"hook_event_name": "SessionStart", "session_id": "fedcba9876543210",
+            "cwd": project(root), "source": "startup"}),
+    );
+    shown(&chat, &[(77, "bulb"), (99, ""), (77, ""), (77, "bulb")]);
+    drop(daemon);
+}
+
+/// A topic that already shows the icon a daemon starting gives it, which a forum refuses
+/// to set again, counts as showing it, so the daemon clears it once its session exits.
+#[test]
+fn a_topic_already_showing_the_icon_counts_as_given_it() {
+    let (temporary, _calls, chat) = prepare("topic-icon-kept");
+    let root = temporary.path();
+    chat.forum.store(true, Ordering::Relaxed);
+    let running = lit_in(root, 77, &[]);
+    let first = daemon(root);
+    shown(&chat, &[(77, "bulb")]);
+    drop(first);
+
+    let icons = root.join("state/klaudo/icons.json");
+    std::fs::write(&icons, "[]").expect("the icons");
+    let daemon = daemon(root);
+    wait_for(
+        || std::fs::read_to_string(&icons).is_ok_and(|icons| icons == format!("[[{GROUP},77]]")),
+        "the topic never counted as showing the icon",
+    );
+    hook(
+        root,
+        &json!({"hook_event_name": "SessionEnd", "session_id": running, "cwd": project(root)}),
+    );
+    shown(&chat, &[(77, "bulb"), (77, "")]);
+    drop(daemon);
+}
+
+/// A topic whose icon Telegram refused to change is given it again once the topics where
+/// a session runs change.
+#[test]
+fn a_topic_icon_refused_is_set_again_at_the_next_change() {
+    let (temporary, _calls, chat) = prepare("topic-icon-refused");
+    let root = temporary.path();
+    chat.forum.store(true, Ordering::Relaxed);
+    let running = lit_in(root, 77, &[77, 99]);
+    chat.icons_refused.0.store(true, Ordering::Relaxed);
+    let daemon = daemon(root);
+    wait_for(
+        || {
+            chat.icons_refused
+                .1
+                .lock()
+                .expect("the refused icons")
+                .len()
+                == 2
+        },
+        "the daemon never set the icons",
+    );
+    chat.icons_refused.0.store(false, Ordering::Relaxed);
+
+    hook(
+        root,
+        &json!({"hook_event_name": "SessionEnd", "session_id": running, "cwd": project(root)}),
+    );
+    shown(&chat, &[(77, ""), (99, "")]);
+    drop(daemon);
+}
+
 /// The session `0123456789abcdef` of a test, exited after standing outside every topic
 /// of the forum.
 fn exited_in_general(root: &Path) -> &'static str {

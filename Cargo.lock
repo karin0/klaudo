@@ -1141,7 +1141,7 @@ dependencies = [
 [[package]]
 name = "telegrafo"
 version = "0.1.0"
-source = "git+https://github.com/karin0/telegrafo.git?branch=main#b7e87dbfb2c93ece3c742c63737ee30227e31946"
+source = "git+https://github.com/karin0/telegrafo.git?branch=main#58d1c8270cccdac44a39ca0198ad54bfeb26a154"
 dependencies = [
  "log",
  "serde",

@@ -16,7 +16,7 @@ mod transcript;
 mod turn;
 mod usage;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -81,6 +81,9 @@ const READ_WAIT: Duration = Duration::from_secs(1);
 /// an id, a directory and the start of a prompt, so the list stays within a few hundred
 /// kilobytes.
 const ENDED_MAX: usize = 1000;
+/// The icon of a topic where a session is running, so the list of topics tells where a
+/// reply reaches a running session and where it resumes one.
+const RUNNING_ICON: &str = "💡";
 
 /// Where the daemon's socket lives. `$XDG_RUNTIME_DIR` belongs to this user alone, so
 /// without it there is no daemon to reach.
@@ -206,33 +209,19 @@ pub fn run() {
     let bot = answered(|| telegram.me());
     let app = page.map(|_| main_app(&bot, lists));
     let topical = answered(|| telegram.topical(&bot));
+    let icon = running_icon(&telegram, &topical);
 
     let running_file = kept.join("state.json");
     let running: Vec<Running> = load(&running_file);
     let ended_file = kept.join("ended.json");
     let ended = load(&ended_file);
+    let icons_file = kept.join("icons.json");
+    let shown = load(&icons_file);
     let files = kept.join("files");
     fs::create_dir_all(&files).expect("files directory");
     let mut machine = Machine {
         telegram,
-        sessions: running
-            .into_iter()
-            .map(|running| {
-                let Running {
-                    known,
-                    process,
-                    pane,
-                    idle_since,
-                    background,
-                } = running;
-                let mut session = Session::new(known.dir, process, pane, idle_since);
-                session.background = background;
-                session.trail = known.trail;
-                session.transcript = known.transcript.map(Transcript::new);
-                session.entrypoint = known.entrypoint;
-                (known.id, session)
-            })
-            .collect(),
+        sessions: running.into_iter().map(Session::restored).collect(),
         opening: Vec::new(),
         ended,
         swept: Instant::now(),
@@ -248,10 +237,16 @@ pub fn run() {
         skills,
         app,
         topical,
+        icon,
+        shown,
+        icons_file,
+        lit: BTreeSet::new(),
     };
     // Whatever exited while nothing was listening.
     machine.sweep();
     machine.rehome();
+    machine.lit = machine.running_topics();
+    machine.paint(&machine.lit | &machine.shown);
     loop {
         let arrival = match machine.due() {
             Some(at) => arrivals.recv_timeout(at.saturating_duration_since(Instant::now())),
@@ -263,6 +258,7 @@ pub fn run() {
             Err(RecvTimeoutError::Disconnected) => panic!("the reader stopped"),
         }
         machine.tick();
+        machine.mark();
     }
 }
 
@@ -322,6 +318,22 @@ fn answered<T>(call: impl Fn() -> Option<T>) -> T {
             None => std::thread::sleep(RETRY),
         }
     }
+}
+
+/// The custom emoji of `RUNNING_ICON`, where one of the chats in `topical` is split into
+/// topics and Telegram offers it.
+fn running_icon(telegram: &Telegram, topical: &[i64]) -> Option<String> {
+    if topical.is_empty() {
+        return None;
+    }
+    let icon = answered(|| telegram.icons())
+        .into_iter()
+        .find(|sticker| sticker.emoji.as_deref() == Some(RUNNING_ICON))
+        .and_then(|sticker| sticker.custom_emoji_id);
+    if icon.is_none() {
+        log::warn!("Telegram offers no topic icon {RUNNING_ICON}");
+    }
+    icon
 }
 
 /// The bot's main Mini App, which opens the files an answer names, with the `lists` it
@@ -553,6 +565,23 @@ impl Session {
         }
     }
 
+    /// A session as the daemon saved it, with its id.
+    fn restored(running: Running) -> (String, Self) {
+        let Running {
+            known,
+            process,
+            pane,
+            idle_since,
+            background,
+        } = running;
+        let mut session = Self::new(known.dir, process, pane, idle_since);
+        session.background = background;
+        session.trail = known.trail;
+        session.transcript = known.transcript.map(Transcript::new);
+        session.entrypoint = known.entrypoint;
+        (known.id, session)
+    }
+
     /// When its window is next checked for closing, in Unix milliseconds. A session
     /// outside tmux has no window to close.
     fn idle_until(&self, idle: u64) -> Option<u64> {
@@ -650,6 +679,16 @@ struct Machine {
     /// The chats split into topics, where a project's sessions post in a topic of their
     /// own.
     topical: Vec<i64>,
+    /// The custom emoji of `RUNNING_ICON`, where a chat is split into topics and Telegram
+    /// offers it.
+    icon: Option<String>,
+    /// The topics showing `RUNNING_ICON` as far as the daemon set it, as `(chat, topic)`.
+    /// Telegram does not tell which icon a topic shows, so this is the daemon's own record.
+    shown: BTreeSet<(i64, i64)>,
+    /// Where `shown` is written.
+    icons_file: PathBuf,
+    /// The topics where a running session stood at the last `mark`.
+    lit: BTreeSet<(i64, i64)>,
 }
 
 /// A session the daemon has heard from: where it ran, which is where a reply to it
@@ -1324,6 +1363,56 @@ impl Machine {
             app.lists().forget(&forgotten.id);
         }
         self.save_ended();
+    }
+
+    /// The topic of a chat split into topics where a session with `trail` in `dir`
+    /// stands between turns, as `(chat, topic)`.
+    fn topic(&self, trail: &Trail, dir: &Path) -> Option<(i64, i64)> {
+        let home = trail.home(self.telegram.chat(dir));
+        Some((home.chat, home.topic?)).filter(|(chat, _)| self.topical.contains(chat))
+    }
+
+    /// The topics of the chats split into topics where a running session stands between
+    /// turns.
+    fn running_topics(&self) -> BTreeSet<(i64, i64)> {
+        self.sessions
+            .values()
+            .filter_map(|session| self.topic(&session.trail, &session.dir))
+            .collect()
+    }
+
+    /// Gives the topics the icon they should show once the topics where a session runs
+    /// change, each topic whose running sessions came or went and each that Telegram
+    /// failed to change before.
+    fn mark(&mut self) {
+        let lit = self.running_topics();
+        if lit != self.lit {
+            self.lit = lit;
+            self.paint(&self.lit ^ &self.shown);
+        }
+    }
+
+    /// Gives each of `topics` the icon it should show: `RUNNING_ICON` while a session runs
+    /// there, and the default otherwise.
+    fn paint(&mut self, topics: BTreeSet<(i64, i64)>) {
+        let Some(icon) = self.icon.clone() else {
+            return;
+        };
+        let before = self.shown.clone();
+        for topic in topics {
+            let running = self.lit.contains(&topic);
+            let shows = if running { icon.as_str() } else { "" };
+            if self.telegram.mark(topic.0, topic.1, shows) {
+                if running {
+                    self.shown.insert(topic);
+                } else {
+                    self.shown.remove(&topic);
+                }
+            }
+        }
+        if self.shown != before {
+            store(&self.icons_file, &self.shown);
+        }
     }
 
     fn say(&self, place: Place, text: &str) {

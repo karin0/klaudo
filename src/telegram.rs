@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use telegrafo::{
     AnswerCallbackQuery, BotCommand, Button, ChatAction, Client, CommandScope, Content,
-    CreateForumTopic, DeleteMessage, EditMessageText, GetChat, GetFile, GetMe, Keyboard, Message,
-    Method, ParseMode, Reaction, ReplyMarkup, ReplyParameters, RichInput, SendChatAction,
-    SendMessage, SendRichMessage, Sent, SetMessageReaction, SetMyCommands, Update, User,
+    CreateForumTopic, DeleteMessage, EditForumTopic, EditMessageText, GetChat, GetFile,
+    GetForumTopicIconStickers, GetMe, Keyboard, Message, Method, ParseMode, Reaction, ReplyMarkup,
+    ReplyParameters, RichInput, SendChatAction, SendMessage, SendRichMessage, Sent,
+    SetMessageReaction, SetMyCommands, Sticker, Update, User,
 };
 use ureq::unversioned::multipart::{Form, Part};
 
@@ -313,6 +314,34 @@ impl Telegram {
             name: &name,
         })
         .map(|topic| topic.id)
+    }
+
+    /// The custom emoji Telegram offers as the icons of topics.
+    pub fn icons(&self) -> Option<Vec<Sticker>> {
+        self.call(&GetForumTopicIconStickers)
+    }
+
+    /// Shows the custom emoji `icon` as the icon of `topic`, or the default icon where
+    /// `icon` is empty, and says whether the topic shows it now.
+    pub fn mark(&self, chat: i64, topic: i64, icon: &str) -> bool {
+        let body = EditForumTopic {
+            chat_id: chat,
+            message_thread_id: topic,
+            icon_custom_emoji_id: icon,
+        };
+        match self.client.send(&body) {
+            Ok(_) => true,
+            // A forum refuses the icon a topic already shows, which a private chat takes.
+            Err(telegrafo::Error::Rejected { description, .. })
+                if description.contains("TOPIC_NOT_MODIFIED") =>
+            {
+                true
+            }
+            Err(error) => {
+                log::error!("{}: {error}", EditForumTopic::NAME);
+                false
+            }
+        }
     }
 
     /// Takes back a message the daemon posted, which is how the one showing a turn's

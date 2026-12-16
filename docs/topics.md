@@ -34,6 +34,16 @@ from. A session in a topic opened for it still counts toward the topic it left, 
 session of its project goes there, and a topic opened for a session stays its own. In a group,
 Telegram lets the bot open a topic only with the `can_manage_topics` right.
 
+A topic shows 💡 as its icon while a session that stands in it between turns runs, and
+the default icon once none does, so the list of topics tells where a reply resumes a
+session. Changing the icon posts nothing in a private chat or a forum, and moves the topic
+in no list of a private chat, as measured. Telegram does not tell which icon a topic shows, so the daemon writes the
+topics it gave 💡 to `icons.json` beside `state.json`, once Telegram has changed each. As
+it starts, it gives 💡 to the topic of each running session and the default icon to each
+other topic listed there, and afterwards it changes icons only once the topics where a
+session runs change. A topic whose icon Telegram failed to change, such as one another
+member opened in a group where the bot lacks `can_manage_topics`, is tried again then.
+
 `/resume` goes straight to the sessions of the project the message would reach, with a
 button back to the menu of projects, which it offers first when the message reaches no
 session. The anchor it posts replies to the last message the session left, since a

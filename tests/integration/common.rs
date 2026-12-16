@@ -459,6 +459,12 @@ pub struct Chat {
     pub main_app: Arc<AtomicBool>,
     /// Whether `getChat` tells that the group is a forum.
     pub forum: Arc<AtomicBool>,
+    /// Every topic icon the daemon set. An icon follows the sessions running rather than a
+    /// turn, so it stays out of the calls a turn made.
+    pub icons: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// Whether `editForumTopic` is refused, as it is in a group where the bot lacks the
+    /// right, and each topic icon refused so far.
+    pub icons_refused: Arc<(AtomicBool, Mutex<Vec<serde_json::Value>>)>,
     /// The daemon's socket, which `settle` asks on.
     pub socket: PathBuf,
 }
@@ -614,6 +620,24 @@ impl Chat {
         self.actions.lock().expect("the actions").clone()
     }
 
+    /// Each topic icon the daemon set, as `(chat, topic, custom emoji)`.
+    pub fn icons(&self) -> Vec<(i64, i64, String)> {
+        let icons = self.icons.lock().expect("the icons");
+        icons
+            .iter()
+            .map(|body| {
+                (
+                    body["chat_id"].as_i64().expect("a chat"),
+                    body["message_thread_id"].as_i64().expect("a topic"),
+                    body["icon_custom_emoji_id"]
+                        .as_str()
+                        .expect("an icon")
+                        .to_owned(),
+                )
+            })
+            .collect()
+    }
+
     /// The command menus, in the order they were registered, once the last, the guest's,
     /// has been.
     pub fn menus(&self) -> Vec<serde_json::Value> {
@@ -685,6 +709,42 @@ pub fn unrecorded(method: &str, body: &serde_json::Value, chat: &Chat) -> Option
         }
         "getChat" => json!({"id": body["chat_id"], "type": "supergroup",
             "is_forum": chat.forum.load(Ordering::Relaxed)}),
+        "getForumTopicIconStickers" => json!([
+            {"emoji": "💻", "custom_emoji_id": "laptop", "type": "custom_emoji"},
+            {"emoji": "💡", "custom_emoji_id": "bulb", "type": "custom_emoji"},
+        ]),
+        "editForumTopic" => {
+            let (refusing, refused) = &*chat.icons_refused;
+            if refusing.load(Ordering::Relaxed) {
+                refused
+                    .lock()
+                    .expect("the refused icons")
+                    .push(body.clone());
+                return Some(
+                    json!({"ok": false, "error_code": 400,
+                        "description": "Bad Request: not enough rights to manage topics"})
+                    .to_string(),
+                );
+            }
+            let mut icons = chat.icons.lock().expect("the icons");
+            let showing = icons
+                .iter()
+                .rfind(|icon| {
+                    icon["chat_id"] == body["chat_id"]
+                        && icon["message_thread_id"] == body["message_thread_id"]
+                })
+                .map(|icon| &icon["icon_custom_emoji_id"]);
+            // A forum refuses the icon a topic already shows.
+            if showing == Some(&body["icon_custom_emoji_id"]) {
+                return Some(
+                    json!({"ok": false, "error_code": 400,
+                        "description": "Bad Request: TOPIC_NOT_MODIFIED"})
+                    .to_string(),
+                );
+            }
+            icons.push(body.clone());
+            json!(true)
+        }
         // A local Bot API server gives the absolute path of the file, which the tests
         // send as its id.
         "getFile" => json!({"file_id": body["file_id"], "file_path": body["file_id"]}),
@@ -782,10 +842,15 @@ pub fn answer(mut stream: TcpStream, id: i64, calls: &Sender<Call>, chat: &Chat)
         };
         json!({"ok": true, "result": result}).to_string()
     });
+    // Telegram answers a refusal with the HTTP status of its code.
+    let status = serde_json::from_str::<serde_json::Value>(&sent)
+        .ok()
+        .and_then(|answer| answer["error_code"].as_u64())
+        .unwrap_or(200);
     // A daemon killed while its poll was held has left nobody to answer.
     let _ = write!(
         stream,
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{sent}",
+        "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{sent}",
         sent.len()
     );
 }
