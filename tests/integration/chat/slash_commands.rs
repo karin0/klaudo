@@ -235,11 +235,25 @@ fn a_compacting_command_types_compact_once_the_skill_answers() {
     let made = collect(&calls, |call| {
         call.label == "sendRichMessage ring" && call.markdown.contains("#compact")
     });
-    let answer = made
-        .iter()
-        .find(|call| call.label == "sendRichMessage ring" && call.markdown.contains("#compact"))
-        .expect("the compaction's answer");
+    let [.., notice, answer, deleted] = &made[..] else {
+        panic!("the compaction made {} calls", made.len());
+    };
+    assert_eq!(
+        [&notice.label, &answer.label, &deleted.label],
+        [
+            "sendRichMessage silent",
+            "sendRichMessage ring",
+            "deleteMessage"
+        ]
+    );
+    assert!(
+        notice
+            .markdown
+            .ends_with("\n\nCompacting the conversation…")
+    );
+    assert_eq!(notice.reply["message_id"], 9000);
     assert_eq!(answer.reply["message_id"], 9000);
+    assert_eq!(deleted.target, Some(notice.id));
     drop(daemon);
     let _ = session.kill();
     let _ = session.wait();

@@ -105,7 +105,7 @@ resumed first. A photo or a file sent in the chat reaches the session as its pat
 | `/new [directory]` | Open a conversation in a directory, or pick one from a menu. |
 | `/clear` | Open a conversation in the project of the one it replies to. |
 | `/resume` | Resume a recent conversation and move it here. |
-| `/stop` | Interrupt the running turn. |
+| `/stop` | Interrupt the running turn or compaction. |
 | `/background` | Move the running shell command into the background. |
 | `/split` | Move the conversation into a topic of its own. |
 | `/branch <directory> [name]` | Branch the conversation into a directory, a path from `~` or `/`. |

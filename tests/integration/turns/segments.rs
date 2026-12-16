@@ -254,6 +254,115 @@ fn a_compaction_reports_its_summary() {
     );
 }
 
+/// A compaction is announced by a silent notice that its summary takes the place of. One
+/// that fails, which only the transcript records after the entry of its `/compact`, rings
+/// with Claude Code's error in place of the notice, while the output of another command
+/// leaves it running. One that the session moves on from without a summary, such as one
+/// cancelled in the terminal, or whose session ends, leaves the notice saying so.
+#[test]
+fn a_compaction_shows_while_it_runs_and_how_it_ended() {
+    let (temporary, calls, _chat) = prepare("compacting");
+    let root = temporary.path();
+    let daemon = daemon(root);
+    let transcript = root.join("transcript.jsonl");
+    let prompt = json!({"type": "user", "message": {"role": "user", "content": "work"}});
+    std::fs::write(&transcript, format!("{prompt}\n")).expect("the transcript");
+    let event = |event: serde_json::Value| {
+        let mut event = event;
+        event["session_id"] = json!("0123456789abcdef");
+        event["cwd"] = json!(project(root));
+        event["transcript_path"] = json!(transcript);
+        hook(root, &event);
+    };
+    let noticed = || {
+        let made = collect(&calls, |call| {
+            call.markdown.ends_with("\n\nCompacting the conversation…")
+        });
+        let notice = made.last().expect("the notice").clone();
+        assert_eq!(notice.label, "sendRichMessage silent");
+        notice
+    };
+
+    let append = |entries: &[serde_json::Value]| {
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&transcript)
+            .expect("the transcript");
+        for entry in entries {
+            std::io::Write::write_all(&mut file, format!("{entry}\n").as_bytes())
+                .expect("an entry");
+        }
+    };
+    let command = |uuid: &str, parent: Option<&str>, kind: &str, content: &str| json!({"type": kind, "subtype": "local_command", "uuid": uuid, "parentUuid": parent, "content": content});
+
+    event(json!({"hook_event_name": "PreCompact", "trigger": "manual"}));
+    let notice = noticed();
+    append(&[
+        json!({"type": "user", "uuid": "c1", "message": {"role": "user", "content": "<command-name>/compact</command-name>\n<command-message>compact</command-message>"}}),
+        command("r1", None, "system", "<command-name>/rename</command-name>"),
+        command(
+            "r2",
+            Some("r1"),
+            "system",
+            "<local-command-stdout>Session renamed to: x</local-command-stdout>",
+        ),
+    ]);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        drained(&calls)
+            .iter()
+            .all(|call| call.label != "deleteMessage"),
+        "the output of /rename ended the compaction"
+    );
+    append(&[command(
+        "c2",
+        Some("c1"),
+        "system",
+        "<local-command-stdout>Not enough messages to compact.</local-command-stdout>",
+    )]);
+    let made = collect(&calls, |call| call.label == "deleteMessage");
+    let [failed, deleted] = &made[..] else {
+        panic!("the failure made {} calls", made.len());
+    };
+    assert_eq!(failed.label, "sendRichMessage ring");
+    assert!(
+        failed
+            .markdown
+            .ends_with("#claude #compact #failed\n\nNot enough messages to compact\\."),
+        "{:?}",
+        failed.markdown
+    );
+    assert_eq!(deleted.target, Some(notice.id));
+
+    event(json!({"hook_event_name": "PreCompact", "trigger": "auto"}));
+    let notice = noticed();
+    event(json!({"hook_event_name": "UserPromptSubmit", "prompt": "next"}));
+    let made = collect(&calls, |call| call.label == "editMessageText");
+    let ended = made
+        .iter()
+        .find(|call| call.label == "editMessageText")
+        .expect("the rewritten notice");
+    assert_eq!(ended.target, Some(notice.id));
+    assert!(
+        ended
+            .markdown
+            .ends_with("#compact\n\nEnded without a summary"),
+        "{:?}",
+        ended.markdown
+    );
+
+    event(json!({"hook_event_name": "PreCompact", "trigger": "manual"}));
+    let notice = noticed();
+    event(json!({"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"}));
+    let made = collect(&calls, |call| call.label == "editMessageText");
+    let ended = made
+        .iter()
+        .find(|call| call.label == "editMessageText")
+        .expect("the rewritten notice");
+    assert_eq!(ended.target, Some(notice.id));
+    drop(daemon);
+}
+
 /// A run of tool calls stands under the words that introduce it, so a turn that talked,
 /// worked, talked and worked again leaves two messages ahead of its answer.
 #[test]

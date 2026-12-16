@@ -51,6 +51,11 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// How often a transcript is read while a turn waits on it, for a record of up to tens
 /// of milliseconds.
 pub(super) const POLL: Duration = Duration::from_millis(50);
+/// How often a compaction's transcript is read for a failure while nobody waits for the
+/// compaction to stop.
+const COMPACTION_POLL: Duration = Duration::from_secs(1);
+/// What a compaction's notice says while it runs.
+const COMPACTING: &str = "Compacting the conversation…";
 /// What Claude Code appends to the transcript as a user message when a turn is
 /// interrupted, ending in ` for tool use]` when it cut a tool call short. No hook reports
 /// an interruption, and the text is Claude Code's internal format.
@@ -336,6 +341,29 @@ pub(super) struct Turn {
     stopping: Option<Stopping>,
     /// Where the turn started in the session's working tree, `None` outside one.
     start: Option<Start>,
+}
+
+/// A compaction running in a session, from its `PreCompact` until it ends.
+pub(super) struct Compaction {
+    /// The thread the notice and the summary stand in.
+    thread: Thread,
+    /// The turn it started in, which the heads of its messages name.
+    prompt: Option<String>,
+    /// The message saying it is running, absent when Telegram refused it.
+    notice: Option<i64>,
+    /// How far the transcript is read for a failure.
+    read: u64,
+    /// The transcript entry of the `/compact` that started it, which a failure follows.
+    command: Option<String>,
+    /// Until when the input box is watched for the `/compact` that Escape puts back.
+    stopping: Option<Instant>,
+}
+
+impl Compaction {
+    /// When the transcript or the input box is next read.
+    pub(super) fn due(&self) -> Instant {
+        Instant::now() + self.stopping.map_or(COMPACTION_POLL, |_| POLL)
+    }
 }
 
 /// Escape sent to a turn's pane, until its transcript shows the turn interrupted.
@@ -1121,45 +1149,157 @@ impl Machine {
         }
     }
 
-    /// A `/compact` the daemon typed never reports as a prompt, so its start is what
-    /// tells the chat it was accepted.
-    pub(super) fn compacting(&self, id: &str) {
-        let Some(session) = self.sessions.get(id) else {
+    /// Says in its thread that session `id` is compacting, since Claude Code shows nothing
+    /// else of a compaction until its summary. A `/compact` the daemon typed never reports
+    /// as a prompt, so the compaction's start is also what tells the chat it was taken in,
+    /// and the summary answers the message that asked for it.
+    pub(super) fn compacting(&mut self, id: &str, event: &Event) {
+        let Some(session) = self.sessions.get_mut(id) else {
             return;
         };
-        if let Some(ask) = typed(&session.asked, "compact") {
-            self.telegram.acknowledge(ask.place.chat, ask.message);
+        let typed = if event.manual() {
+            take_typed(&mut session.asked, "compact")
+        } else {
+            None
+        };
+        if let Some(Thread {
+            place,
+            prompt: Some(message),
+        }) = typed
+        {
+            self.telegram.acknowledge(place.chat, message);
+        }
+        let session = &self.sessions[id];
+        let thread = typed.unwrap_or_else(|| self.thread(session));
+        let read = session
+            .transcript
+            .as_ref()
+            .map_or(0, |transcript| transcript::length(&transcript.path));
+        let prompt = event.prompt_id.clone();
+        let said = hook::compose(&session.head(id, prompt.as_deref()), "", "", COMPACTING);
+        let notice = self
+            .telegram
+            .send(thread.place, &said.markdown, Sound::Silent, thread.prompt);
+        if let Some(session) = self.sessions.get_mut(id) {
+            session.compaction = Some(Compaction {
+                thread,
+                prompt,
+                notice,
+                read,
+                command: None,
+                stopping: None,
+            });
         }
     }
 
-    /// `/compact` runs no turn, so its end is the answer to it and rings like one,
-    /// replying to the message that asked for it when the daemon typed it.
+    /// A compaction's summary answers the thread it started in, ringing for one that was
+    /// asked for, and takes the place of the notice that it was running.
     pub(super) fn compacted(&mut self, id: &str, event: &Event) {
         let Some(session) = self.sessions.get_mut(id) else {
             return;
         };
-        let typed = take_typed(&mut session.asked, "compact");
+        let compaction = session.compaction.take();
+        let session = &self.sessions[id];
+        let thread = compaction
+            .as_ref()
+            .map_or_else(|| self.thread(session), |compaction| compaction.thread);
         let head = session.head(id, event.prompt_id.as_deref());
-        let thread = typed.unwrap_or_else(|| self.thread(&self.sessions[id]));
+        let links = Links::new(self.app, id, session.turn.as_ref().and_then(Turn::since));
+        let sound = if event.manual() {
+            Sound::Ring
+        } else {
+            Sound::Silent
+        };
         let answer = self.telegram.post(
             thread.place,
-            &hook::message(
-                event,
-                &head,
-                "",
-                Links::new(
-                    self.app,
-                    id,
-                    self.sessions[id].turn.as_ref().and_then(Turn::since),
-                )
-                .as_ref(),
-            ),
-            Sound::Ring,
+            &hook::message(event, &head, "", links.as_ref()),
+            sound,
             thread.prompt,
         );
+        if let Some(notice) = compaction.and_then(|compaction| compaction.notice) {
+            self.telegram.delete(thread.place.chat, notice);
+        }
         if let Some(session) = self.sessions.get_mut(id) {
             session.left(thread.place, answer);
         }
+    }
+
+    /// Forgets the compaction of session `id`, which ended without a summary, and rewrites
+    /// its notice to `outcome`.
+    pub(super) fn uncompacted(&mut self, id: &str, outcome: &str) {
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        let Some(compaction) = session.compaction.take() else {
+            return;
+        };
+        let Some(notice) = compaction.notice else {
+            return;
+        };
+        let head = session.head(id, compaction.prompt.as_deref());
+        let said = hook::compose(&head, "", "#compact", outcome);
+        self.telegram
+            .edit(compaction.thread.place.chat, notice, &said.markdown);
+    }
+
+    /// Watches the compaction of session `id` for its end without a summary: a failure,
+    /// which Claude Code records only in the transcript, and which rings in place of the
+    /// notice since the summary would have, or the `/compact` that Escape puts back in the
+    /// input box when it cancels the compaction. The daemon clears the box it sent Escape
+    /// to, since the next message typed there would go in behind `/compact`, and says in
+    /// the thread when the compaction is not cancelled within `STOP_WAIT`.
+    pub(super) fn compaction_over(&mut self, id: &str) {
+        let Some(session) = self.sessions.get_mut(id) else {
+            return;
+        };
+        let Some(compaction) = session.compaction.as_mut() else {
+            return;
+        };
+        if let Some(transcript) = &session.transcript {
+            let (entries, read) = transcript::entries(&transcript.path, compaction.read);
+            compaction.read = read;
+            let failed = entries.iter().find_map(|entry| {
+                if command_text(entry).starts_with("<command-name>/compact</command-name>") {
+                    compaction.command = entry["uuid"].as_str().map(str::to_owned);
+                    return None;
+                }
+                failure(entry, compaction.command.as_deref()?)
+            });
+            if let Some(failure) = failed {
+                let compaction = session.compaction.take().expect("a compaction");
+                let thread = compaction.thread;
+                let head = session.head(id, compaction.prompt.as_deref());
+                let tag = format!("{} #compact #failed", hook::TAG);
+                let said = hook::compose(&head, "", &tag, &hook::prose(&failure));
+                let posted =
+                    self.telegram
+                        .send(thread.place, &said.markdown, Sound::Ring, thread.prompt);
+                if let Some(notice) = compaction.notice {
+                    self.telegram.delete(thread.place.chat, notice);
+                }
+                return session.left(thread.place, posted);
+            }
+        }
+        let (Some(until), Some(pane)) = (compaction.stopping, &session.pane) else {
+            return;
+        };
+        if pane.boxes("/compact") {
+            if let Err(error) = pane.clear() {
+                log::warn!("{id}: tmux: {error}");
+            }
+            return self.uncompacted(id, "Cancelled");
+        }
+        if until > Instant::now() {
+            return;
+        }
+        compaction.stopping = None;
+        let thread = compaction.thread;
+        let text = format!(
+            "the compaction did not stop within {}s of Escape",
+            STOP_WAIT.as_secs()
+        );
+        self.telegram
+            .send(thread.place, &text, Sound::Silent, thread.prompt);
     }
 
     /// A `Notification` of a dialog means the session waits on it, and any later event of
@@ -1291,12 +1431,14 @@ impl Machine {
         }
     }
 
-    /// The session a message replying to `replied` would reach, while it runs a turn and
-    /// `from` may reach it. The chat hears why when there is none.
+    /// The session a message replying to `replied` would reach, while it runs a turn, or a
+    /// compaction where `compaction` holds, and `from` may reach it. The chat hears why
+    /// when there is none.
     fn running_session(
         &self,
         from: &Admitted,
         replied: Option<&Message>,
+        compaction: bool,
     ) -> Option<(&String, &Session)> {
         let place = from.place;
         let address = match self.addressee(place, replied) {
@@ -1313,7 +1455,7 @@ impl Machine {
         if !self.reaches(place, &session.dir) {
             return None;
         }
-        if session.turn.is_none() {
+        if session.turn.is_none() && !(compaction && session.compaction.is_some()) {
             self.say(place, NOTHING_RUNS);
             return None;
         }
@@ -1325,7 +1467,7 @@ impl Machine {
     /// call it moved as any other.
     pub(super) fn background(&self, from: &Admitted, asked: i64, replied: Option<&Message>) {
         let place = from.place;
-        let Some((id, _)) = self.running_session(from, replied) else {
+        let Some((id, _)) = self.running_session(from, replied, false) else {
             return;
         };
         let sent = self.terminal(id).and_then(|pane| {
@@ -1338,23 +1480,29 @@ impl Machine {
         }
     }
 
-    /// `/stop` sends Escape to the session a message would reach while it runs a turn,
-    /// once until the transcript says whether the turn stopped, since a second Escape on
-    /// an idle prompt opens the `/rewind` picker. The message `asked` is marked once
-    /// Escape is sent, or at once while the turn is stopping.
+    /// `/stop` sends Escape to the session a message would reach while it runs a turn or
+    /// a compaction, once until the transcript or the input box says whether it stopped,
+    /// since a second Escape on an idle prompt opens the `/rewind` picker. The message
+    /// `asked` is marked once Escape is sent, or at once while it is stopping.
     pub(super) fn stop(&mut self, from: &Admitted, asked: i64, replied: Option<&Message>) {
         let place = from.place;
-        let Some((id, session)) = self.running_session(from, replied) else {
+        let Some((id, session)) = self.running_session(from, replied, true) else {
             return;
         };
         let id = id.clone();
-        if session
-            .turn
-            .as_ref()
-            .is_some_and(|turn| turn.stopping.is_some())
-        {
+        let stopping = match &session.turn {
+            Some(turn) => turn.stopping.is_some(),
+            None => session
+                .compaction
+                .as_ref()
+                .is_some_and(|compaction| compaction.stopping.is_some()),
+        };
+        if stopping {
             self.telegram.acknowledge(place.chat, asked);
             return;
+        }
+        if session.turn.is_none() {
+            return self.stop_compaction(&id, place, asked);
         }
         let Some(path) = session
             .transcript
@@ -1383,6 +1531,26 @@ impl Machine {
                 from,
                 until: Instant::now() + STOP_WAIT,
             });
+        }
+    }
+
+    /// Sends Escape to the compaction of session `id`, which `compaction_over` then watches
+    /// end.
+    fn stop_compaction(&mut self, id: &str, place: Place, asked: i64) {
+        let sent = self.terminal(id).and_then(|pane| {
+            pane.interrupt()
+                .map_err(|error| format!("tmux: {}", hook::prose(&error)))
+        });
+        if let Err(error) = sent {
+            return self.say(place, &error);
+        }
+        self.telegram.acknowledge(place.chat, asked);
+        if let Some(compaction) = self
+            .sessions
+            .get_mut(id)
+            .and_then(|session| session.compaction.as_mut())
+        {
+            compaction.stopping = Some(Instant::now() + STOP_WAIT);
         }
     }
 
@@ -1448,6 +1616,33 @@ impl Machine {
             self.telegram.delete(thread.place.chat, live);
         }
     }
+}
+
+/// The text of a transcript `entry` recording a command of Claude Code, which an entry of
+/// a command queued during a turn holds at its top level.
+fn command_text(entry: &serde_json::Value) -> &str {
+    entry["content"]
+        .as_str()
+        .or_else(|| entry["message"]["content"].as_str())
+        .unwrap_or_default()
+}
+
+/// The error a transcript `entry` records for the command whose entry is `command`, when
+/// the command failed, such as `/compact` with too little to compact. Claude Code writes
+/// the output of a command that succeeded as a user entry, except for a command it
+/// carried out after the turn it was typed during.
+fn failure(entry: &serde_json::Value, command: &str) -> Option<String> {
+    if entry["type"] != "system"
+        || entry["subtype"] != "local_command"
+        || entry["parentUuid"] != command
+    {
+        return None;
+    }
+    let content = command_text(entry);
+    let output = content
+        .strip_prefix("<local-command-stdout>")
+        .and_then(|rest| rest.strip_suffix("</local-command-stdout>"));
+    Some(output.unwrap_or(content).trim().to_owned())
 }
 
 /// True once the transcript at `path` holds an interruption written past byte `from`.
@@ -1654,6 +1849,18 @@ mod tests {
         let mut asked = VecDeque::from([ask("from the phone", 3)]);
         assert!(pair(&mut asked, "typed in the terminal").is_none());
         assert_eq!(asked.len(), 1);
+    }
+
+    #[test]
+    fn a_failure_is_the_output_of_the_command_it_follows_written_as_a_system_entry() {
+        let entry = |kind: &str, parent: &str, content: &str| serde_json::json!({"type": kind, "subtype": "local_command", "parentUuid": parent, "content": content});
+        let failed = "<local-command-stdout>Not enough messages to compact.</local-command-stdout>";
+        assert_eq!(
+            failure(&entry("system", "c", failed), "c").as_deref(),
+            Some("Not enough messages to compact.")
+        );
+        assert_eq!(failure(&entry("system", "r", failed), "c"), None);
+        assert_eq!(failure(&entry("user", "c", failed), "c"), None);
     }
 
     #[test]

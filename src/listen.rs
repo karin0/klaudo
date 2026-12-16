@@ -44,7 +44,7 @@ use render::{code, took};
 use skills::Skill;
 use transcript::Transcript;
 pub use transcript::transcribed;
-use turn::{Ask, Closing, POLL, Queued, Stall, Thread, Turn};
+use turn::{Ask, Closing, Compaction, POLL, Queued, Stall, Thread, Turn};
 use usage::{Limits, Status, Window};
 
 /// How long a session killed mid-turn keeps its message showing the turn as running.
@@ -439,6 +439,7 @@ struct Session {
     /// The thread of a compaction that a turn answered for, which the daemon types once the
     /// session is idle.
     compact: Option<Thread>,
+    compaction: Option<Compaction>,
 }
 
 /// What a `/resume` menu shows of a session and leads back to: the start of its latest
@@ -541,6 +542,7 @@ impl Session {
             entrypoint: None,
             closing: None,
             compact: None,
+            compaction: None,
         }
     }
 
@@ -853,6 +855,14 @@ impl Machine {
             session.transcript = Some(Transcript::new(PathBuf::from(path)));
         }
 
+        // Claude Code reports none of these while it compacts, so a compaction still
+        // running ended without a summary, such as one cancelled in the terminal.
+        if matches!(
+            event.hook_event_name.as_str(),
+            "UserPromptSubmit" | "PreToolUse" | "Stop" | "StopFailure" | "PreCompact"
+        ) {
+            self.uncompacted(&id, "Ended without a summary");
+        }
         match event.hook_event_name.as_str() {
             "SessionStart" => {
                 if event.source.as_deref() == Some("fork") {
@@ -866,9 +876,8 @@ impl Machine {
             "PreToolUse" => self.calling(&id, event),
             "PostToolUse" | "PostToolUseFailure" => self.called(&id, event),
             "Stop" | "StopFailure" => self.finish(&id, event),
-            "PreCompact" if event.manual() => self.compacting(&id),
-            "PreCompact" => {}
-            "PostCompact" if event.manual() => self.compacted(&id, event),
+            "PreCompact" => self.compacting(&id, event),
+            "PostCompact" => self.compacted(&id, event),
             // A session waiting on a dialog is the other thing worth coming back to.
             "Notification" if event.dialog() => self.asking(&id, event),
             "Notification" => self.aside(&id, event, Sound::Ring),
@@ -994,10 +1003,10 @@ impl Machine {
 
     /// The next moment `tick` has work: a tool call settling, a message falling due, a
     /// turn due to show its session typing or sent Escape and not seen stopping, an answer
-    /// waiting for its transcript, a session idle long enough to close, or the sweep for a
-    /// session killed mid-turn or a window closed before its session started, a window
-    /// whose session is late to start, or text typed as a prompt that Claude Code is late
-    /// to report. With none, only an arrival wakes it.
+    /// waiting for its transcript, a compaction watched for its end, a session idle long
+    /// enough to close, or the sweep for a session killed mid-turn or a window closed
+    /// before its session started, a window whose session is late to start, or text typed
+    /// as a prompt that Claude Code is late to report. With none, only an arrival wakes it.
     fn due(&self) -> Option<Instant> {
         let now = now_millis();
         let idle = self.sessions.values().filter_map(|session| {
@@ -1030,6 +1039,12 @@ impl Machine {
                     .filter_map(|session| session.closing.as_ref())
                     .map(|_| Instant::now() + POLL),
             )
+            .chain(
+                self.sessions
+                    .values()
+                    .filter_map(|session| session.compaction.as_ref())
+                    .map(Compaction::due),
+            )
             .chain(self.albums.iter().map(|album| album.due))
             .chain(self.opening.iter().filter_map(|opening| opening.stalls))
             .chain(
@@ -1058,6 +1073,7 @@ impl Machine {
         for id in ids {
             self.close(&id, false);
             self.stopped(&id);
+            self.compaction_over(&id);
             self.follow(&id);
             self.show(&id);
             self.keep_typing(&id);
@@ -1189,6 +1205,7 @@ impl Machine {
     /// saying anything, so both that event and the sweep end a session here.
     fn end(&mut self, id: &str) {
         self.close(id, true);
+        self.uncompacted(id, "Ended without a summary");
         self.seal(id);
         let live = self
             .sessions

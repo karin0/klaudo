@@ -38,7 +38,7 @@ const ANALYSIS_MAX: usize = 4000;
 
 /// Marks the end of a turn, so a chat holding several projects can be filtered down to
 /// the replies that finished a piece of work.
-const TAG: &str = "#claude";
+pub const TAG: &str = "#claude";
 
 /// One hook invocation as Claude Code writes it on stdin. Fields no arm below reads
 /// survive in `rest`, so an event this program has never seen still reports what it

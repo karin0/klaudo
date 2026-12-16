@@ -117,6 +117,12 @@ impl Pane {
         self.press("Escape")
     }
 
+    /// Ctrl+U deletes what the input box holds up to the cursor, which is the end of a
+    /// line Claude Code put back there.
+    pub fn clear(&self) -> Result<(), String> {
+        self.press("C-u")
+    }
+
     /// Ctrl+B moves the Bash call a turn is running into the background, and does nothing
     /// while no such call runs. A person in tmux presses it twice, since tmux takes the
     /// first as its prefix, but `send-keys` bypasses tmux's key bindings.
@@ -162,6 +168,13 @@ impl Pane {
     /// Whether the input box holds `text`, alone or behind a draft, or cannot be read.
     pub fn keeps(&self, text: &str) -> bool {
         self.shown().is_none_or(|screen| held(&screen, text))
+    }
+
+    /// Whether the input box is seen holding `text`, alone or behind a draft.
+    pub fn boxes(&self, text: &str) -> bool {
+        self.shown()
+            .and_then(|screen| boxed(&screen))
+            .is_some_and(|shown| shown.contains(&solid(text)))
     }
 
     fn shown(&self) -> Option<String> {

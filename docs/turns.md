@@ -59,7 +59,15 @@ and a `Notification` make a sound, and only the answer carries the `#claude` tag
 
 `/compact` runs no turn, so the compaction is the answer to it, tagged
 `#claude #compact`. A compaction Claude Code starts itself is a silent `#compact` message
-in its turn's thread. Both quote the summary and the reasoning ahead of it, folded.
+in its turn's thread. Both quote the summary and the reasoning ahead of it, folded. The
+summary can take minutes, so a silent notice in the same thread says the conversation is
+compacting from the compaction's start, and the summary takes its place. Claude Code
+records a failed `/compact` only in the transcript, as a system entry following the
+command's own, which the daemon reads while the compaction runs, and the error rings as
+a `#claude #compact #failed` message in the notice's place. A compaction cancelled in the
+terminal fires no hook and is recorded nowhere, so the session's next prompt, tool call,
+turn end or compaction, none of which Claude Code reports while it compacts, rewrites
+the notice to say the compaction ended without a summary, as the session's end does.
 The transcript keeps only the summary, so the hook also appends each compaction's whole
 output, with its time in Unix milliseconds and its trigger, as a line of JSON to
 `$XDG_STATE_HOME/klaudo/compactions/<session_id>.jsonl`.

@@ -80,7 +80,12 @@ message once it stops, and the thread says so when it did not. `/stop` gets a ðŸ
 once Escape is sent, and one sent before the last one is settled sends nothing and gets
 the reaction at once. A background shell survives the interrupt and starts a turn of its
 own once it exits. A button on the message showing a turn would be easy to press by
-mistake, so stopping takes a command.
+mistake, so stopping takes a command. A compaction runs no turn, and `/stop` sends it
+Escape as well. Claude Code records a cancelled compaction nowhere and puts `/compact`
+back in the input box, so the compaction is cancelled once the box holds `/compact`
+again. The daemon then clears the box with Ctrl+U, since the next message typed there
+would go in behind `/compact`, and the compaction's notice, which
+[turns.md](turns.md) describes, says it was cancelled.
 
 `/background` sends Ctrl+B to the same pane, after the same check, which moves the Bash
 call the turn is running into the background, as a background shell, and lets the turn

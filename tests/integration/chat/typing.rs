@@ -5,8 +5,8 @@ use std::process::{Child, Stdio};
 use serde_json::json;
 
 use crate::common::{
-    Call, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, guested,
-    person, prepare, project, replying_to, terminal, wait_for, within,
+    Call, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, gated,
+    guested, person, prepare, project, replying_to, terminal, wait_for, within,
 };
 
 /// `/stop` sends the session a message reaches Escape while it runs a turn, and the turn
@@ -107,6 +107,75 @@ fn a_turn_stopped_from_the_chat_ends_once_its_transcript_says_so() {
         call.markdown == "no turn is running in that conversation"
     });
     assert_eq!(escapes(), 2);
+    let _ = session.kill();
+    let _ = session.wait();
+    drop(daemon);
+}
+
+/// `/stop` sends Escape to a session that runs a compaction and no turn, and the
+/// compaction is cancelled once Escape puts `/compact` back in the input box, which the
+/// daemon then clears, since the next message typed there would go in behind it. The
+/// notice of the compaction then says it was cancelled. Until then a second `/stop` sends
+/// nothing, and one the input box never answers is reported, as is one while the screen
+/// shows no input box to tell by.
+#[test]
+fn a_compaction_stopped_from_the_chat_is_cancelled_once_its_command_is_back() {
+    let (temporary, calls, chat) = prepare("stop-compaction");
+    let root = temporary.path();
+    let daemon = daemon(root);
+    let screen = |input: &str| {
+        std::fs::write(
+            root.join("screen"),
+            format!("❯ {input}\n{}\n", "─".repeat(20)),
+        )
+        .expect("the screen");
+    };
+    screen("");
+    let transcript = root.join("transcript.jsonl");
+    let compacting = [json!({"hook_event_name": "PreCompact", "trigger": "manual"})];
+    let mut session = reporting(root, &transcript, &compacting, &[]);
+    let made = collect(&calls, |call| {
+        call.markdown.ends_with("Compacting the conversation…")
+    });
+    let notice = made.last().expect("the notice").clone();
+    let stop = || chat.says(notice.chat.expect("the chat"), OWNER, "/stop");
+    let log = root.join("tmux.log");
+    let pressed = |key: &str| {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches(&format!("send-keys -t %1 {key}\n"))
+            .count()
+    };
+
+    std::fs::write(root.join("screen"), "✻ Compacting conversation…\n").expect("the screen");
+    stop();
+    stop();
+    collect(&calls, |call| {
+        call.markdown == "the compaction did not stop within 5s of Escape"
+    });
+    assert_eq!(pressed("Escape"), 1);
+    assert_eq!(pressed("C-u"), 0);
+
+    stop();
+    wait_for(|| pressed("Escape") == 2, "the second press sent no Escape");
+    screen("/compact  <optional custom summarization instructions>");
+    let made = collect(&calls, |call| call.label == "editMessageText");
+    let cancelled = made
+        .iter()
+        .find(|call| call.label == "editMessageText")
+        .expect("the rewritten notice");
+    assert_eq!(cancelled.target, Some(notice.id));
+    assert!(
+        cancelled.markdown.ends_with("#compact\n\nCancelled"),
+        "{:?}",
+        cancelled.markdown
+    );
+    assert_eq!(pressed("C-u"), 1);
+
+    stop();
+    collect(&calls, |call| {
+        call.markdown == "no turn is running in that conversation"
+    });
     let _ = session.kill();
     let _ = session.wait();
     drop(daemon);
@@ -512,48 +581,47 @@ fn a_quoted_reply_is_typed_under_its_quote() {
     let _ = session.wait();
 }
 
-/// A session in pane `%1`, the shell `script` runs on a terminal of its own, which the
-/// panes of the recording tmux show. Its hooks report from inside the pane that it
-/// submitted a prompt whose transcript is at `transcript` and began answering, and it
-/// stays running for half a minute. It reports each of `later` once a file `go-N` appears
-/// beside the others within half a minute, where `N` is the event's position.
+/// A session in pane `%1` whose hooks report from inside the pane that it submitted a
+/// prompt whose transcript is at `transcript` and began answering, as `reporting` runs it.
 fn talking(root: &Path, transcript: &Path, later: &[serde_json::Value]) -> Child {
-    let event = |event: serde_json::Value| {
-        let mut event = event;
+    let opening = [
+        json!({"hook_event_name": "UserPromptSubmit", "prompt": "count the stars"}),
+        json!({"hook_event_name": "MessageDisplay", "message_id": "m1", "index": 0, "delta": "counting"}),
+    ];
+    reporting(root, transcript, &opening, later)
+}
+
+/// A session in pane `%1`, the shell `script` runs on a terminal of its own, which the
+/// panes of the recording tmux show. Its hooks report `opening` from inside the pane, as
+/// events of a turn whose transcript is at `transcript`, and it stays running for half a
+/// minute. It reports each of `later` as `gated` runs them.
+fn reporting(
+    root: &Path,
+    transcript: &Path,
+    opening: &[serde_json::Value],
+    later: &[serde_json::Value],
+) -> Child {
+    let event = |event: &serde_json::Value| {
+        let mut event = event.clone();
         event["session_id"] = json!("0123456789abcdef");
         event["cwd"] = json!(project(root));
         event["prompt_id"] = json!("aaaaaaaa-1111");
         event["transcript_path"] = json!(transcript);
-        event.to_string()
+        event
     };
-    std::fs::write(
-        root.join("submit.json"),
-        event(json!({"hook_event_name": "UserPromptSubmit", "prompt": "count the stars"})),
-    )
-    .expect("an event");
-    std::fs::write(
-        root.join("delta.json"),
-        event(json!({"hook_event_name": "MessageDisplay", "message_id": "m1", "index": 0, "delta": "counting"})),
-    )
-    .expect("an event");
-    let gated = later
+    let opened = opening
         .iter()
         .enumerate()
-        .map(|(index, later)| {
-            std::fs::write(
-                root.join(format!("later-{index}.json")),
-                event(later.clone()),
-            )
-            .expect("an event");
-            format!(
-                "timeout 30 sh -c 'until [ -e go-{index} ]; do sleep 0.1; done' && \"$KLAUDO\" < later-{index}.json; "
-            )
+        .map(|(index, opening)| {
+            let name = format!("opening-{index}.json");
+            std::fs::write(root.join(&name), event(opening).to_string()).expect("an event");
+            format!("\"$KLAUDO\" < {name}; ")
         })
         .collect::<Vec<_>>()
         .concat();
-    let run = format!(
-        "tty > tty; \"$KLAUDO\" < submit.json; \"$KLAUDO\" < delta.json; {gated}exec sleep 30"
-    );
+    let later: Vec<_> = later.iter().map(event).collect();
+    let gated = gated(root, &later);
+    let run = format!("tty > tty; {opened}{gated}exec sleep 30");
     within(root, "script")
         .args(["-qc", &run, "/dev/null"])
         .env("KLAUDO", env!("CARGO_BIN_EXE_klaudo"))
