@@ -63,9 +63,8 @@ const STALL: Duration = Duration::from_secs(5);
 const ENTER_AGAIN: Duration = Duration::from_secs(1);
 /// How many hours a session in a window the daemon opened goes unheard from between
 /// turns before the window is closed, which frees its memory and leaves a reply to resume
-/// it, unless `idle_hours` in the config says otherwise. A background subagent reports nothing until it
-/// finishes, so this outlasts any it runs. A command still running in the background
-/// keeps the window open.
+/// it, unless `idle_hours` in the config says otherwise. Work running on between turns,
+/// such as a background subagent or command, keeps the window open.
 const IDLE_HOURS: u64 = 6;
 /// How long the messages of an album that have arrived wait for the next. A client sends
 /// an album's files in one request once they are uploaded, so they arrive together.
@@ -224,8 +223,10 @@ pub fn run() {
                     process,
                     pane,
                     idle_since,
+                    background,
                 } = running;
                 let mut session = Session::new(known.dir, process, pane, idle_since);
+                session.background = background;
                 session.trail = known.trail;
                 session.transcript = known.transcript.map(Transcript::new);
                 session.entrypoint = known.entrypoint;
@@ -426,6 +427,10 @@ struct Session {
     /// window kept open. Typed text counts at once, since the hooks report the prompt only
     /// after it has been submitted.
     idle_since: u64,
+    /// Whether its process reported, last, work that runs on between turns: a background
+    /// task, such as a subagent, which reports nothing until it finishes, or a scheduled
+    /// prompt, which ends with the process.
+    background: bool,
     trail: Trail,
     /// The model and the effort its status line last reported, as `Opus 5.5 high`.
     model: Option<String>,
@@ -536,6 +541,7 @@ impl Session {
             turn: None,
             done: None,
             idle_since,
+            background: false,
             trail: Trail::default(),
             model: None,
             window: None,
@@ -553,16 +559,34 @@ impl Session {
         (self.turn.is_none() && self.pane.is_some()).then_some(self.idle_since + idle)
     }
 
+    /// Takes in what an event says of the process running it, which may be a new one
+    /// after a resume, with none of the work of the one before.
+    fn reported(&mut self, process: Process, background: Option<bool>) {
+        if self.process != process {
+            self.background = false;
+        }
+        if let Some(background) = background {
+            self.background = background;
+        }
+        self.process = process;
+    }
+
     /// True while closing its window would cut short work it has taken on: a turn, a
-    /// compaction running or due, a prompt typed or queued and not yet begun, or a
-    /// command it started that still runs.
+    /// compaction running or due, a prompt typed or queued and not yet begun, or work
+    /// running on between turns.
     fn busy(&self) -> bool {
         self.turn.is_some()
             || self.compaction.is_some()
             || self.compact.is_some()
             || !self.asked.is_empty()
             || !self.queued.is_empty()
-            || tmux::has_children(self.process.pid)
+            || self.working_on()
+    }
+
+    /// True while it has work running on between turns: a command it started, a
+    /// background task, or a scheduled prompt.
+    fn working_on(&self) -> bool {
+        self.background || tmux::has_children(self.process.pid)
     }
 
     fn left(&mut self, place: Place, message: Option<i64>) {
@@ -655,6 +679,8 @@ struct Running {
     pane: Option<Pane>,
     /// Unix milliseconds.
     idle_since: u64,
+    #[serde(default)]
+    background: bool,
 }
 
 /// A file not written yet holds nothing. One that does not parse stops the daemon, since
@@ -851,7 +877,7 @@ impl Machine {
             self.sessions.insert(id.clone(), session);
         }
         let session = self.sessions.get_mut(&id).expect("a session just listed");
-        session.process = process;
+        session.reported(process, event.background());
         session.pane = pane;
         session.entrypoint = entrypoint;
         session.idle_since = now_millis();
@@ -923,6 +949,7 @@ impl Machine {
                 process: session.process,
                 pane: session.pane.clone(),
                 idle_since: session.idle_since,
+                background: session.background,
             })
             .collect();
         store(&self.running_file, &running);
@@ -1105,7 +1132,7 @@ impl Machine {
             session.idle_since = now;
             let pane = session.pane.as_ref().expect("a session with a window");
             if pane.owned()
-                && !tmux::has_children(session.process.pid)
+                && !session.working_on()
                 && let Err(error) = pane.close()
             {
                 log::warn!("close {id}: {error}");

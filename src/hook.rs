@@ -94,11 +94,30 @@ pub struct Event {
     /// The name Claude Code gave the conversation.
     #[serde(default)]
     pub session_title: Option<String>,
+    /// The background tasks still running, such as a subagent, which `Stop` lists.
+    #[serde(default)]
+    pub background_tasks: Option<Vec<Value>>,
+    /// The scheduled prompts that live as long as the session, which `Stop` lists.
+    #[serde(default)]
+    pub session_crons: Option<Vec<Value>>,
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
 
 impl Event {
+    /// Whether the session has work it carries on between turns, a background task or a
+    /// scheduled prompt, where the event says.
+    pub fn background(&self) -> Option<bool> {
+        let tasks = self.background_tasks.as_ref()?;
+        Some(
+            !tasks.is_empty()
+                || self
+                    .session_crons
+                    .as_ref()
+                    .is_some_and(|crons| !crons.is_empty()),
+        )
+    }
+
     /// The directory the session belongs to. A `cd` in a turn moves `cwd` for every
     /// event after it, while Claude Code keeps filing the transcript under the
     /// directory the session was opened in, so that is the ancestor to report.
@@ -580,6 +599,25 @@ pub fn message(event: &Event, head: &Head, took: &str, links: Option<&Links>) ->
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn background_work_is_a_task_or_a_cron_where_the_event_lists_them() {
+        let event = |extra: serde_json::Value| {
+            let mut event = serde_json::json!({"hook_event_name": "Stop", "session_id": "s"});
+            event
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<Event>(event).unwrap().background()
+        };
+        assert_eq!(event(serde_json::json!({})), None);
+        let none = serde_json::json!({"background_tasks": [], "session_crons": []});
+        assert_eq!(event(none), Some(false));
+        let task = serde_json::json!({"background_tasks": [{"id": "a"}], "session_crons": []});
+        assert_eq!(event(task), Some(true));
+        let cron = serde_json::json!({"background_tasks": [], "session_crons": [{"id": "c"}]});
+        assert_eq!(event(cron), Some(true));
+    }
     use super::*;
 
     fn p() -> Head {

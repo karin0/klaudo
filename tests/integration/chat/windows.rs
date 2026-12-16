@@ -7,8 +7,8 @@ use serde_json::json;
 
 use crate::common::{
     Call, GRACE, GROUP, GUEST, OWNER, collect, configure, daemon, delivered, from_session, hook,
-    in_topic_77, klaudo, now, person, prepare, project, report, run_daemon, seed_state, started,
-    terminal, wait_for, within,
+    in_topic_77, klaudo, now, person, prepare, project, report, reporting_terminal, run_daemon,
+    seed_state, started, terminal, wait_for, within,
 };
 
 /// A reply to a `/new` anchor removes the reply box the anchor opened, once the window
@@ -994,6 +994,62 @@ fn exit_closes_nothing_while_a_conversation_is_busy() {
         said,
         [format!(
             "closed no window, since these are busy: `20000000` in `{dir}`"
+        )]
+    );
+}
+
+/// A background subagent reports nothing until it finishes, so `/exit` closes no window
+/// while the last `Stop` of a session there listed a background task still running.
+#[test]
+fn exit_closes_nothing_while_a_background_task_runs() {
+    let (temporary, calls, chat) = prepare("exit-background");
+    let root = temporary.path();
+    let stop = json!({
+        "hook_event_name": "Stop",
+        "session_id": "1000000000000000",
+        "cwd": project(root),
+        "last_assistant_message": "started it",
+        "background_tasks": [{"id": "a1", "type": "subagent", "status": "running"}],
+        "session_crons": [],
+    });
+    let (mut session, pid) = reporting_terminal(root, &[stop]);
+    seed_windows(root, &[pid]);
+    let daemon = daemon(root);
+    std::fs::write(root.join("go-0"), "").expect("a go");
+    let state = root.join("state/klaudo/state.json");
+    wait_for(
+        || {
+            std::fs::read_to_string(&state)
+                .is_ok_and(|state| state.contains(r#""background":true"#))
+        },
+        "the background task was never recorded",
+    );
+    // The terminal execs `sleep` once it has reported the event, and runs no command.
+    wait_for(
+        || {
+            std::fs::read(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|line| line.starts_with(b"sleep"))
+        },
+        "the terminal never went idle",
+    );
+
+    chat.says(GROUP, OWNER, "/exit");
+    let made = collect(&calls, |call| call.markdown.starts_with("closed"));
+    drop(daemon);
+    let _ = session.kill();
+    let _ = session.wait();
+    let log = std::fs::read_to_string(root.join("tmux.log")).unwrap_or_default();
+    assert!(!log.contains("kill"), "tmux was called with {log}");
+    let said: Vec<_> = made
+        .iter()
+        .filter(|call| call.markdown.starts_with("closed"))
+        .map(|call| call.markdown.as_str())
+        .collect();
+    let dir = project(root).display().to_string();
+    assert_eq!(
+        said,
+        [format!(
+            "closed no window, since these are busy: `10000000` in `{dir}`"
         )]
     );
 }

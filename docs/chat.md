@@ -118,13 +118,16 @@ else the path from home. `/clear` posts the anchor of the project of the session
 message would reach, which is the first choice `/new` alone offers, without the menu.
 `tmux attach -t klaudo` reaches a conversation that began on the phone. A window there
 whose session has been unheard from for `idle_hours` between turns is closed, to free its
-memory, unless a process the session started is still running, and a reply resumes the
-session like any other that exited. `/exit` closes the windows of every session there at
-once, so a reply resumes each conversation on the Claude Code installed since, which a
-running session keeps using until it exits. It leaves alone the windows the user opened,
-there or elsewhere, and the sessions a program runs, and closes nothing while a session there is busy, as
-the idle close judges it, or has a prompt or compaction yet to begin, or while a window
-has yet to start its session, whose first prompt would be lost.
+memory, unless the session still has work running on between turns: a process it started,
+or a background task or scheduled prompt that its last `Stop` listed, since a background
+subagent reports nothing until it finishes. A reply resumes the session like any other
+that exited. `/exit` closes the windows of every session there at once, so a reply
+resumes each conversation on the Claude Code installed since, which a running session
+keeps using until it exits. It leaves alone the windows the user opened, there or
+elsewhere, and the sessions a program runs, and closes nothing while a session there
+runs a turn or a compaction, has work running on between turns as above, or has a
+prompt or compaction yet to begin, or while a window has yet to start its session, whose
+first prompt would be lost.
 
 An anchor carries `ForceReply`, which Telegram attaches only to a message being sent, so
 an anchor is always a message of its own. Telegram refuses to edit a message carrying
