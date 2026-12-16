@@ -186,7 +186,15 @@ the list of Claude Code's commands in `src/listen/chat.rs` includes it. The daem
 commands other than `/new`, `/diff`, `/issues` and `/branch` with a path take no
 argument, so one followed by text, such as `/resume the design`, goes to a session the
 same way. The daemon lists these commands in the command menu of each person it answers,
-shown to that person alone.
+shown to that person alone. The user's menu also lists the skills of `~/.claude/skills`,
+each under `Skill:` and the first sentence of its description, and then Claude Code's own
+`code-review`, since Claude Code keeps no file listing the skills it bundles. A message
+reaches a skill only through Claude's Skill tool, so the menu leaves out a skill marked
+`user-invocable: false` or `disable-model-invocation: true`, and it lists no more skills
+than fit in the 100 commands Telegram takes in a menu. A bot command cannot hold a `-`, so the menu writes each `-` of a skill's name as
+`_`, and the daemon types the command with the skill's name. The daemon reads the skills
+once, when it starts, so a new skill appears in the menu after a restart. A guest's menu
+lists no skill, since a skill works with the user's access.
 
 ## Guests
 

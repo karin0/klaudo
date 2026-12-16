@@ -11,6 +11,7 @@ mod program;
 mod render;
 mod review;
 mod rewind;
+mod skills;
 mod transcript;
 mod turn;
 mod usage;
@@ -40,6 +41,7 @@ use crate::web::{self, Links};
 use chat::{ATTACH, COMMANDS, ISSUES, tilde};
 use program::Program;
 use render::{code, took};
+use skills::Skill;
 use transcript::Transcript;
 pub use transcript::transcribed;
 use turn::{Ask, Closing, POLL, Stall, Thread, Turn};
@@ -177,7 +179,10 @@ pub fn run() {
         Program::new("attach_command", config().attach_command.as_ref()),
         Program::new("issues_command", config().issues_command.as_ref()),
     );
-    let (commands, guests) = menus(&attach, &issues);
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    let names: Vec<_> = COMMANDS.iter().map(|&(command, _)| command).collect();
+    let skills: &'static [Skill] = skills::read(&home.join(".claude"), &names).leak();
+    let (commands, guests) = menus(&attach, &issues, skills);
     let poller = Arc::clone(&telegram);
     let updates = landed.clone();
     std::thread::spawn(move || poll(&poller, &updates, &commands, &guests, started));
@@ -234,6 +239,7 @@ pub fn run() {
         attach,
         issues,
         guest_push: config().guest_push,
+        skills,
         app,
         topical,
     };
@@ -326,10 +332,15 @@ fn main_app(bot: &User, lists: Arc<web::Lists>) -> &'static web::App {
 /// Each command of a menu with the line it is listed under.
 type Menu = Vec<(&'static str, &'static str)>;
 
+/// The most commands Telegram takes in one menu, refusing the whole menu beyond.
+const MENU_COMMANDS_MAX: usize = 100;
+
 /// The command menus of the user and of each guest. A command running a program is left
 /// out where the program is not set, and from a guest's menu, since a guest is refused it.
-fn menus(attach: &Program, issues: &Program) -> (Menu, Menu) {
-    let commands: Vec<_> = COMMANDS
+/// The skills follow in the user's menu alone, since they work with the user's access, as
+/// many as the menu has room for.
+fn menus(attach: &Program, issues: &Program, skills: &'static [Skill]) -> (Menu, Menu) {
+    let mut commands: Vec<_> = COMMANDS
         .iter()
         .copied()
         .filter(|&(command, _)| match command {
@@ -343,6 +354,16 @@ fn menus(attach: &Program, issues: &Program) -> (Menu, Menu) {
         .copied()
         .filter(|&(command, _)| ![ATTACH, ISSUES].contains(&command))
         .collect();
+    let room = MENU_COMMANDS_MAX - commands.len();
+    if skills.len() > room {
+        log::warn!("the menu leaves out {} skills", skills.len() - room);
+    }
+    commands.extend(
+        skills
+            .iter()
+            .take(room)
+            .map(|skill| (skill.command.as_str(), skill.description.as_str())),
+    );
     (commands, guests)
 }
 
@@ -574,6 +595,8 @@ struct Machine {
     issues: Program,
     /// Whether Claude may create commits and push them for a guest.
     guest_push: bool,
+    /// The skills the user's command menu offers.
+    skills: &'static [Skill],
     /// The Mini App a file link in an answer opens, which lives as long as the daemon.
     app: Option<&'static web::App>,
     /// The chats split into topics, where a project's sessions post in a topic of their
@@ -1215,6 +1238,21 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_takes_as_many_skills_as_telegram_lists() {
+        let skills: Vec<_> = (0..MENU_COMMANDS_MAX)
+            .map(|index| Skill {
+                name: format!("s{index}"),
+                command: format!("s{index}"),
+                description: String::new(),
+            })
+            .collect();
+        let none = Program::new("attach_command", None);
+        let (commands, _) = menus(&none, &none, skills.leak());
+        assert_eq!(commands.len(), MENU_COMMANDS_MAX);
+        assert_eq!(commands[0].0, chat::NEW);
+    }
 
     #[test]
     fn a_later_last_is_more_recent_within_a_millisecond() {

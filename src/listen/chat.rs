@@ -11,6 +11,7 @@ use crate::telegram::{Admitted, Place, Sound};
 use crate::tmux::{self, Pane, Start};
 
 use super::render::code;
+use super::skills::Skill;
 use super::turn::{Ask, Stall, Thread, take_typed};
 use super::{
     Awaiting, ENTER_AGAIN, Last, Machine, Opening, Own, STALL, Session, Trail, now_millis,
@@ -1046,7 +1047,7 @@ impl Machine {
         let prompt = !command(&ask.text)
             .is_some_and(|(name, argument)| runs(name, argument, ask.guest.is_some()));
         if prompt {
-            let text = literal(&ask.text);
+            let text = literal(&ask.text, self.skills);
             ask.text = match &ask.guest {
                 Some(guest) => {
                     let rules =
@@ -1482,13 +1483,19 @@ fn unreported(text: &str, prompt: bool) -> bool {
 }
 
 /// `text` with the command it starts with in backticks, so Claude Code submits it as a
-/// prompt. Claude invokes a skill named that way itself.
-fn literal(text: &str) -> String {
+/// prompt. Claude invokes a skill named that way itself, so the command a skill of
+/// `skills` is listed as is written as the skill's name.
+fn literal(text: &str, skills: &[Skill]) -> String {
     if !text.starts_with('/') {
         return text.to_owned();
     }
     let end = text.find(char::is_whitespace).unwrap_or(text.len());
-    format!("`{}`{}", &text[..end], &text[end..])
+    let word = &text[1..end];
+    let name = skills
+        .iter()
+        .find(|skill| skill.command == word)
+        .map_or(word, |skill| skill.name.as_str());
+    format!("`/{name}`{}", &text[end..])
 }
 
 /// What `message`, whose text is `text`, types into a session: the part of a message it
@@ -1802,10 +1809,16 @@ mod tests {
 
     #[test]
     fn a_command_not_carried_out_is_typed_as_text() {
-        assert_eq!(literal("/sessions"), "`/sessions`");
-        assert_eq!(literal("/resume the design"), "`/resume` the design");
-        assert_eq!(literal("/model\nwhich?"), "`/model`\nwhich?");
-        assert_eq!(literal("why /model?"), "why /model?");
+        assert_eq!(literal("/sessions", &[]), "`/sessions`");
+        assert_eq!(literal("/resume the design", &[]), "`/resume` the design");
+        assert_eq!(literal("/model\nwhich?", &[]), "`/model`\nwhich?");
+        assert_eq!(literal("why /model?", &[]), "why /model?");
+        let skills = [Skill {
+            name: "code-review".to_owned(),
+            command: "code_review".to_owned(),
+            description: String::new(),
+        }];
+        assert_eq!(literal("/code_review src", &skills), "`/code-review` src");
     }
 
     #[test]

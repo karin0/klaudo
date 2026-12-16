@@ -330,7 +330,7 @@ pub fn klaudo(root: &Path) -> Command {
 }
 
 /// Every directory the binary resolves what it needs from point into the throwaway
-/// root, and so does the first `tmux` on the path.
+/// root, its home included, and so does the first `tmux` on the path.
 pub fn within(root: &Path, program: &str) -> Command {
     let path = std::env::join_paths(std::iter::once(root.join("bin")).chain(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
@@ -339,6 +339,7 @@ pub fn within(root: &Path, program: &str) -> Command {
     let mut command = Command::new(program);
     command
         .env("PATH", path)
+        .env("HOME", root.join("home"))
         .env("XDG_RUNTIME_DIR", root.join("run"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_STATE_HOME", root.join("state"))

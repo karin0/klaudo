@@ -17,6 +17,7 @@ log = '0.4.35'
 pulldown-cmark = { version = '0.13.4', default-features = false }
 ring = '0.17.14'
 serde = { version = '1.0.229', features = ['derive'] }
+serde-saphyr = '2.2.0'
 serde_json = '1.0.151'
 telegrafo = { git = 'https://github.com/karin0/telegrafo.git', branch = 'main' }
 tokio = { version = '1.54.1', features = ['rt', 'net', 'time', 'sync'] }

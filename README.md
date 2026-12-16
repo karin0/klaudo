@@ -114,8 +114,10 @@ resumed first. A photo or a file sent in the chat reaches the session as its pat
 
 `/compact`, `/branch` without a path, and `/model`, `/effort` and `/rename` with an
 argument reach Claude Code as typed. Any other message starting with a slash reaches
-Claude as text, so it invokes a skill the message names. [docs/chat.md](docs/chat.md) and
-[docs/topics.md](docs/topics.md) describe each command in full.
+Claude as text, so it invokes a skill the message names. The command menu also lists your
+skills in `~/.claude/skills` and Claude Code's `code-review`, read when the daemon starts.
+[docs/chat.md](docs/chat.md) and [docs/topics.md](docs/topics.md) describe each command in
+full.
 
 Claude can post files to the turn's thread with `klaudo send <file>...`, and a line in
 `~/.claude/CLAUDE.md` pointing at `klaudo --help` is enough for Claude to learn it.

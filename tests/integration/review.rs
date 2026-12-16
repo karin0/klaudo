@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
@@ -62,13 +62,12 @@ fn diff_links_the_unpushed_changes_of_a_directory() {
         assert_eq!(said.reply["message_id"], 9000);
         said.markdown.clone()
     };
+    // The daemon's home holds no project, so it shows each directory in full.
     let shown = |dir: &Path| {
-        let dir = dir.canonicalize().expect("a directory");
-        let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
-        dir.strip_prefix(&home).map_or_else(
-            |_| dir.display().to_string(),
-            |rest| format!("~/{}", rest.display()),
-        )
+        dir.canonicalize()
+            .expect("a directory")
+            .display()
+            .to_string()
     };
 
     let start = format!("{SHARED}_{first}_Lg");
